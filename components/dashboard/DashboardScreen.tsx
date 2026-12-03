@@ -27,6 +27,7 @@ import { buildEmployerReportProfiles, buildFormationReportProfiles } from '@/lib
 import { CrossAnalyses } from './CrossAnalyses';
 import { EmergingAreasPanel } from './EmergingAreasPanel';
 import { QuickExportMenu } from './QuickExportMenu';
+import { buildInformeMultivariable } from '@/lib/informeMultivariable';
 
 async function loadSurveys() {
     const [t, e] = await Promise.all([readAllRows(supabase, 'encuesta_titulados'), readAllRows(supabase, 'encuesta_empleadores')]);
@@ -58,6 +59,7 @@ export default function DashboardScreen() {
     const formationRelations = useMemo(() => buildFormationRelations(titulados), [titulados]);
     const formationReportProfiles = useMemo(() => buildFormationReportProfiles(titulados), [titulados]);
     const employerReportProfiles = useMemo(() => buildEmployerReportProfiles(empleadores), [empleadores]);
+    const informeMultivariable = useMemo(() => buildInformeMultivariable(titulados, empleadores), [titulados, empleadores]);
     const financiamiento = resumirFinanciamiento(titulados);
 
     const competencias = useMemo(() => resumirCompetencias(titulados, empleadores, competencyScope), [titulados, empleadores, competencyScope]);
@@ -133,6 +135,7 @@ export default function DashboardScreen() {
                         formationProfiles={formationReportProfiles}
                         employabilityProfiles={employabilityProfiles}
                         employerProfiles={employerReportProfiles}
+                        informeMultivariable={informeMultivariable}
                     />
                 )}
                 {activeTab === 'estadistica' && (

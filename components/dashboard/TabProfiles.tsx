@@ -3,6 +3,8 @@
 import type { MultivariateProfile } from '@/lib/employabilityAnalysis';
 import type { ReportProfile } from '@/lib/reportMultivariate';
 import { ReportMultivariateProfiles } from './ReportMultivariateProfiles';
+import type { InformeMultivariable } from '@/lib/informeMultivariable';
+import { InformeMultivariablePanel } from './InformeMultivariablePanel';
 
 function toReportProfile(profile: MultivariateProfile): ReportProfile {
     const rowTotals = new Map<string, number>();
@@ -35,9 +37,10 @@ type TabProfilesProps = {
     formationProfiles: ReportProfile[];
     employabilityProfiles: MultivariateProfile[];
     employerProfiles: ReportProfile[];
+    informeMultivariable: InformeMultivariable[];
 };
 
-export function TabProfiles({ formationProfiles, employabilityProfiles, employerProfiles }: TabProfilesProps) {
+export function TabProfiles({ formationProfiles, employabilityProfiles, employerProfiles, informeMultivariable }: TabProfilesProps) {
     const employabilityReportProfiles = employabilityProfiles.map(toReportProfile);
 
     return <section className="space-y-8" aria-labelledby="explora-perfiles-title">
@@ -50,5 +53,6 @@ export function TabProfiles({ formationProfiles, employabilityProfiles, employer
         <ReportMultivariateProfiles profiles={employabilityReportProfiles} title="Trayectoria laboral" />
         <ReportMultivariateProfiles profiles={formationProfiles} title="Formacion continua" />
         <ReportMultivariateProfiles profiles={employerProfiles} title="Demanda laboral" />
+        <InformeMultivariablePanel analyses={informeMultivariable} />
     </section>;
 }
