@@ -38,7 +38,7 @@ test('Fisher: bilateral de referencia, márgenes degenerados, Pearson y tamaño 
 });
 test('temas: varias etiquetas, tildes, abreviaturas, negación, ambigüedad y revisiones vinculadas al original', () => {
   assert.deepEqual(classifyEmerging('IA e inteligencia artificial').etiquetas,['ia']);
-  assert.deepEqual(classifyEmerging('CIBERSEGURIDAD; analítica; IoT y nube').etiquetas,['seguridad','datos','automatizacion','nube']);
+  assert.deepEqual(classifyEmerging('CIBERSEGURIDAD; analítica; IoT y nube').etiquetas,['seguridad','datos','nube','automatizacion']);
   assert.equal(classifyEmerging('Ingeniería de sistemas').etiquetas.length,0);
   assert.equal(classifyEmerging('').estado,'sin_respuesta');
   const denied=classifyEmerging('No necesitamos IA; ciberseguridad'); assert.deepEqual(denied.etiquetas,['seguridad']); assert.equal(denied.requiereRevision,true);
@@ -46,16 +46,16 @@ test('temas: varias etiquetas, tildes, abreviaturas, negación, ambigüedad y re
   const override={original:'Texto ambiguo',etiquetas:['ia','ia'],nota:'Revisado en contexto'};
   assert.deepEqual(classifyEmerging('Texto ambiguo',override).etiquetas,['ia']); assert.deepEqual(classifyEmerging('Otro texto',override).etiquetas,[]);
   const s=summarizeEmerging([{areas_emergentes_importantes:'IA y nube'},{areas_emergentes_importantes:''},{areas_emergentes_importantes:'???'}]);
-  assert.equal(s.total,3); assert.equal(s.clasificables,1); assert.equal(s.sinRespuesta,1); assert.equal(s.sinClasificar,1); near(s.categorias.find(r=>r.id==='ia').porcentajeTotal,100/3);
+  assert.equal(s.total,3); assert.equal(s.clasificables,1); assert.equal(s.sinRespuesta,1); assert.equal(s.sinClasificar,1); near(s.categorias.find(r=>r.id==='ia').porcentajeTotal,50);
 });
 test('diccionario y bases: encabezados exactos, rutas, No sabe y No aplica separados', () => {
-  assert.equal(dataDictionary.length,80); assert.ok(dataDictionary.every(v=>v.encabezados_excel.length));
+  assert.equal(dataDictionary.length,81); assert.ok(dataDictionary.every(v=>v.encabezados_excel.length));
   const rows=[{ha_realizado_posgrado:'NO'},{ha_realizado_posgrado:'SI',nivel_posgrado_cursado:'Diplomado'},{ha_realizado_posgrado:'SI',nivel_posgrado_cursado:null}];
   const b=variableCoverage(rows,'nivel_posgrado_cursado'); assert.equal(b.total,3); assert.equal(b.aplicable,2); assert.equal(b.noAplica,1); assert.equal(b.validas,1); assert.equal(b.sinRespuesta,1);
   const row=pipeline.prepareRow({confianza_carrera_formadora:'No aplica',consistencia_titulo_competencias:'No sabe'},'encuesta_empleadores');
   assert.equal(variableCoverage([row],'confianza_carrera_formadora').noAplica,1); assert.equal(variableCoverage([row],'consistencia_titulo_competencias').noSabe,1);
   const confirmed=pipeline.prepareRow({tiempo_desempleado:'2',anios_vida_profesional:'10'},'encuesta_titulados','anios');
-  assert.equal(pipeline.normalizeStored({...confirmed,version_mapeo:2},'encuesta_titulados').tiempo_desempleado_meses,24);
+  assert.equal(pipeline.normalizeStored({...confirmed,version_mapeo:2},'encuesta_titulados').tiempo_desempleado_meses,2);
 });
 test('Excel: colisiones reales de Metodologia y nombres largos, inválidos, duplicados y vacíos', () => {
   const used=new Set(); const names=['Metodologia','metodologia','a'.repeat(50),'a'.repeat(50),'[]:*?/\\',"'"].map(n=>uniqueSheetName(n,used));
@@ -100,7 +100,7 @@ test('SQL: respaldo atómico 53→80, reimportación, rollback, concurrencia, pe
     const original=(await db.query('SELECT * FROM public.encuesta_titulados ORDER BY id')).rows;
     const before=async()=>(await db.query('SELECT public.previsualizar_reemplazo_empleadores() r')).rows[0].r;
     const preview=await before(); assert.equal(preview.empleadores,53); assert.equal(preview.titulados,148);
-    const payload=Array.from({length:80},(_,i)=>({archivo_sha256:'a'.repeat(64),hoja_origen:'Respuestas',archivo_nombre:'fixture.xlsx',fila_origen:i+2,version_mapeo:3,raw_data:{indice:i},respuesta_hash:i.toString(16).padStart(64,'0'),areas_emergentes_importantes:'IA'}));
+    const payload=Array.from({length:80},(_,i)=>({archivo_sha256:'a'.repeat(64),hoja_origen:'Respuestas',archivo_nombre:'fixture.xlsx',fila_origen:i+2,version_mapeo:3,raw_data:{indice:i},respuesta_hash:i.toString(16).padStart(64,'0'),areas_emergentes_importantes:'IA',herramientas_tecnologicas_demandadas:'Original M'}));
     // Error en la última fila revierte también las 79 anteriores y el respaldo.
     await assert.rejects(db.query('SELECT public.reemplazar_encuesta_empleadores($1,$2)',[JSON.stringify(payload.map((r,i)=>i===79?{...r,fila_origen:1}:r)),preview.version]));
     assert.equal((await before()).empleadores,53); assert.equal((await db.query('SELECT * FROM public.respaldos_empleadores')).rows.length,0);
@@ -115,8 +115,20 @@ test('SQL: respaldo atómico 53→80, reimportación, rollback, concurrencia, pe
     await assert.rejects(db.query("SELECT public.revisar_areas_empleador($1,'otro texto',ARRAY['ia'],'Confirmado')",[id]),e=>e.code==='40001');
     await assert.rejects(db.query("SELECT public.revisar_areas_empleador($1,'IA',ARRAY['etiqueta-inventada'],'Confirmado')",[id]),e=>e.code==='22023');
     assert.equal((await db.query('SELECT * FROM public.revisiones_areas_empleadores')).rows.length,1);
+    const reviewTools=(await db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','Original M',ARRAY['ia','ia'],'Ajuste tras leer el contexto',false,NULL) r",[id])).rows[0].r;
+    assert.deepEqual(reviewTools.etiquetas,['ia']); assert.equal(reviewTools.revisado_por,admin);
+    const custom=(await db.query("SELECT public.agregar_categoria_tema_empleador('herramientas_tecnologicas_demandadas','custom_frameworks_emergentes','Frameworks emergentes') r")).rows[0].r; assert.equal(custom.id,'custom_frameworks_emergentes');
+    const customReview=(await db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','Original M',ARRAY['custom_frameworks_emergentes'],'Añadido al nuevo catálogo',false,NULL) r",[id])).rows[0].r; assert.deepEqual(customReview.etiquetas,['custom_frameworks_emergentes']);
+    const remapped=payload.map(r=>({...r,version_mapeo:4})); await replace((await before()).version,remapped);
+    const persisted=(await db.query("SELECT clasificacion_areas,clasificacion_herramientas FROM public.encuesta_empleadores WHERE respuesta_hash=$1",['0'.repeat(64)])).rows[0];
+    assert.deepEqual(persisted.clasificacion_areas.etiquetas,['ia']); assert.deepEqual(persisted.clasificacion_herramientas.etiquetas,['custom_frameworks_emergentes']);
+    await assert.rejects(db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','incorrecto',ARRAY['ia'],'Nota',false,NULL)",[id]),e=>e.code==='40001');
+    await assert.rejects(db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','Original M',ARRAY[]::text[],'Nota',true,NULL)",[id]),e=>e.code==='22023');
+    assert.equal((await db.query('SELECT * FROM public.revisiones_temas_empleadores')).rows.length,2);
     await db.query("SELECT set_config('request.jwt.claim.sub','',false)"); await db.exec('SET ROLE authenticated');
     await assert.rejects(before(),e=>e.code==='42501'); await assert.rejects(replace('x'),e=>e.code==='42501');
+    await assert.rejects(db.query("SELECT public.agregar_categoria_tema_empleador('areas_emergentes_importantes','custom_no_autorizada','No autorizada')"),e=>e.code==='42501');
+    await assert.rejects(db.query("SELECT public.revisar_temas_empleador($1,'areas_emergentes_importantes','IA',ARRAY['ia'],'Nota',false,NULL)",[id]),e=>e.code==='42501');
     assert.equal((await db.query('SELECT * FROM public.respaldos_empleadores')).rows.length,0);
     await db.exec('RESET ROLE'); await db.exec('SET ROLE anon'); await assert.rejects(before(),e=>e.code==='42501');
   } finally { await db.close(); }

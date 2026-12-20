@@ -1,7 +1,7 @@
-export const graduateFieldLabels: Record<string, string> = {
+﻿export const graduateFieldLabels: Record<string, string> = {
     edad: 'Edad', genero: 'Género', ha_realizado_posgrado: 'Formación complementaria realizada',
     nivel_posgrado_cursado: 'Nivel de posgrado cursado', institucion_posgrado_cursado: 'Institución del posgrado cursado',
-    financiamiento_posgrado_cursado: 'Financiamiento del posgrado cursado', nombre_programa_cursado: 'Nombre del programa cursado',
+    financiamiento_posgrado_cursado: 'Financiamiento del posgrado cursado', financiamiento_posgrado_futuro: 'Fuente prevista de financiamiento para futuros estudios', nombre_programa_cursado: 'Nombre del programa cursado',
     interes_futuro_posgrado: 'Interés en realizar un posgrado', area_interes_posgrado: 'Área de interés',
     institucion_optaria_posgrado: 'Institución de interés', opinion_posgrado_fcyt: 'Opinión del posgrado FCyT',
     anios_vida_profesional: 'Años de vida profesional', tiempo_desempleado: 'Tiempo de desempleo',
@@ -44,4 +44,5 @@ const displayLabels: Record<string, string> = { ...graduateFieldLabels, ...emplo
     anios_vida_profesional_original: 'Experiencia original', tiempo_desempleado_original: 'Desempleo original',
     respuesta_origen_id: 'Número de respuesta original', fila_origen: 'Fila de origen', anio_egreso: 'Año de egreso declarado',
 };
-export const fieldLabel = (field: string) => displayLabels[field] ?? field.replace(/_/g, ' ');
+export const fieldLabel = (field: string) => field === 'participacion_plan_estrategico' ? 'Participación en el Plan Estratégico' : displayLabels[field] ?? field.replace(/_/g, ' ');
+

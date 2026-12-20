@@ -9,7 +9,7 @@ export type Quality = { estado: string; detalle?: string };
 export type PreparedRow = Row & { raw_data: Row; respuestas_originales: Row; calidad_datos: Record<string, Quality> };
 export type Issue = { fila: number; campo: string; mensaje: string };
 export const MAX_ROWS = 10000;
-export const MAPPING_VERSION = 5;
+export const MAPPING_VERSION = 9;
 
 export const employerScales = [
     'confianza_carrera_formadora', 'consistencia_titulo_competencias', 'consulta_regular_opinion',
@@ -37,7 +37,7 @@ const employerCategoricalFields = new Set([
 
 const graduateCategoricalFields = new Set([
     'edad', 'genero', 'ha_realizado_posgrado', 'nivel_posgrado_cursado',
-    'institucion_posgrado_cursado', 'financiamiento_posgrado_cursado', 'interes_futuro_posgrado',
+    'institucion_posgrado_cursado', 'financiamiento_posgrado_cursado', 'financiamiento_posgrado_futuro', 'interes_futuro_posgrado',
     'area_interes_posgrado', 'institucion_optaria_posgrado', 'empresa_trabajo_actual',
     'rubro_empresa_trabajo', 'sector_empresa_trabajo', 'departamento_trabajo', 'area_empresa_trabajo',
     'cargo_actual', 'antiguedad_trabajo_actual', 'medio_obtencion_trabajo', 'remuneracion_mensual',
@@ -53,6 +53,21 @@ export function normalizeGraduateField(field: string, value: unknown): unknown {
     if (empty(value) || isPlaceholder(value)) return null;
     if (!graduateCategoricalFields.has(field)) return typeof value === 'string' ? cleanString(value) : value;
     const cleaned = cleanString(value);
+    if (field === 'origen_emprendimiento') {
+        const normalized = normalizarTexto(cleaned);
+        if (['spin off', 'spinoff'].includes(normalized)) return 'SPIN-OFF';
+        if (['startup', 'start up'].includes(normalized)) return 'STARTUP';
+    }
+    if (field === 'financiamiento_posgrado_futuro') {
+        const normalized = normalizarTexto(cleaned);
+        const known: Record<string, string> = {
+            'recursos propios': 'RECURSOS PROPIOS', 'beca': 'BECAS', 'becas': 'BECAS',
+            'prestamo educativo': 'PRÉSTAMOS EDUCATIVOS', 'prestamos educativos': 'PRÉSTAMOS EDUCATIVOS',
+            'credito educativo': 'PRÉSTAMOS EDUCATIVOS', 'apoyo empresarial': 'APOYO EMPRESARIAL',
+            'otro': 'OTROS', 'otros': 'OTROS',
+        };
+        return known[normalized] ?? cleaned;
+    }
     return cleaned.toLocaleUpperCase('es-BO');
 }
 
@@ -89,18 +104,36 @@ export function normalizeEmployerField(field: string, value: unknown): unknown {
     return typeof value === 'string' ? cleanString(value) : value;
 }
 
-export function parseDuration(value: unknown, kind: 'experiencia' | 'desempleo', policy: UnitPolicy = 'sin_definir') {
-    const text = normalizarTexto(cleanString(value).replace(',', '.'));
+export function parseDuration(value: unknown, kind: 'experiencia' | 'desempleo', policy: UnitPolicy = 'meses') {
+    // Keep the legacy parameter for API compatibility; unitless values now
+    // follow the fixed field-specific convention (years for experience,
+    // months for accumulated unemployment).
+    void policy;
+    const originalText = cleanString(value).replace(',', '.');
+    const text = normalizarTexto(originalText);
     if (empty(value)) return { valor: null, estado: 'sin_respuesta' };
     if (text === 'no sabe' || text === 'no aplica') return { valor: null, estado: text === 'no sabe' ? 'no_sabe' : 'no_aplica' };
-    if (kind === 'desempleo' && ['nada', 'ninguno', 'ninguno siempre estuve con trabajo'].includes(text)) return { valor: 0, estado: 'respondida' };
-    const match = cleanString(value).toLowerCase().match(/^(\d+(?:[.,]\d+)?)\s*(años?|anios?|mes(?:es)?)?$/);
-    if (!match) return { valor: null, estado: 'invalida' };
-    const n = Number(match[1].replace(',', '.'));
-    if (!Number.isFinite(n) || n < 0) return { valor: null, estado: 'invalida' };
-    const unit = match[2] ? (match[2].startsWith('mes') ? 'meses' : 'anios') : kind === 'experiencia' ? 'anios' : policy;
+    if (kind === 'desempleo' && ['nada', 'ninguna', 'ninguno', 'ninguno siempre estuve con trabajo'].includes(text)) return { valor: 0, estado: 'respondida' };
+    if (kind === 'desempleo' && text === 'medio ano') return { valor: 6, estado: 'respondida' };
+    // Accept the unambiguous spelled-out response found in the survey export.
+    if (/^dos(?:\s|$)/i.test(cleanString(value))) {
+        const suffix = text.replace(/^dos\s*/, '');
+        const unit: UnitPolicy = suffix.startsWith('mes') ? 'meses' : suffix.startsWith('ano') ? 'anios' : kind === 'experiencia' ? 'anios' : 'meses';
+        const result = kind === 'experiencia' ? (unit === 'meses' ? 2 / 12 : 2) : (unit === 'anios' ? 24 : 2);
+        return { valor: Number(result.toFixed(4)), estado: 'respondida' };
+    }
+    // In the unemployment question, bare numbers are months by the documented
+    // Activity III convention. A prose prefix and an explanatory suffix are
+    // accepted only when a numeric duration and explicit unit remain clear.
+    const parseText = kind === 'desempleo' ? originalText.replace(/^unos?\s+/i, '') : originalText;
+    const explicitDuration = parseText.match(/^(\d+(?:[.,]\d+)?\s*(?:mes(?:es)?|años?|anios?))\s*[-–—]\s*.+$/i);
+    const durationText = explicitDuration?.[1] ?? parseText;
+    const match = durationText.match(/^(\d+(?:[.,]\d+)?|dos)\s*(años?|anios?|mes(?:es)?)?$/i);
+    if (!match) return { valor: null, estado: 'invalida', detalle: empty(value) ? 'Celda vacía.' : `Valor no interpretable: ${cleanString(value)}.` };
+    const n = match[1] === 'dos' ? 2 : Number(match[1].replace(',', '.'));
+    if (!Number.isFinite(n) || n < 0) return { valor: null, estado: 'invalida', detalle: `Duración no válida: ${cleanString(value)}.` };
+    const unit = match[2] ? (match[2].toLowerCase().startsWith('mes') ? 'meses' : 'anios') : kind === 'experiencia' ? 'anios' : 'meses';
     if (n === 0) return { valor: 0, estado: 'respondida' };
-    if (unit === 'sin_definir') return { valor: null, estado: 'invalida', detalle: 'Número sin unidad: seleccione meses o años solo si el docente lo confirma.' };
     const result = kind === 'experiencia' ? (unit === 'meses' ? n / 12 : n) : (unit === 'anios' ? n * 12 : n);
     if (kind === 'experiencia' && result > 100) return { valor: null, estado: 'invalida', detalle: 'Experiencia fuera del rango de revisión (0–100 años).' };
     return { valor: Number(result.toFixed(4)), estado: 'respondida' };
@@ -170,7 +203,7 @@ function mappedField(header: string, type: SurveyType) {
     return cache.get(header);
 }
 
-export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'sin_definir'): PreparedRow {
+export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'meses'): PreparedRow {
     const row: Row = { raw_data: raw };
     const originals: Row = {};
     const quality: Record<string, Quality> = {};
@@ -181,7 +214,7 @@ export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'sin_d
         if (field) { originals[field] = value; row[field] = value; }
     }
     const scales = type === 'encuesta_empleadores'
-        ? Object.fromEntries(employerScales.map(field => [field, 'empleador' as Escala])) : graduateScales;
+        ? Object.fromEntries([...employerScales, 'participacion_plan_estrategico'].map(field => [field, 'empleador' as Escala])) : graduateScales;
     for (const [field, value] of Object.entries(row)) {
         if (field === 'raw_data') continue;
         const original = originals[field] ?? value;
@@ -227,14 +260,10 @@ export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'sin_d
             row[`${field}_original`] = empty(originals[field]) ? null : String(originals[field]);
             row[normalized] = result.valor;
             row[field] = result.valor; // Desempleo nuevo siempre en meses; los registros anteriores no se reinterpretan.
-            quality[field] = { estado: result.estado, detalle: result.detalle ??
-                (kind === 'desempleo' && unit !== 'sin_definir' && /^\d+(?:[.,]\d+)?$/.test(cleanString(originals[field]))
-                    ? `Unidad sin escribir confirmada durante la carga: ${unit}.` : undefined) };
-        }
-        if (row.anios_vida_profesional_normalizados != null && row.tiempo_desempleado_meses != null &&
-            Number(row.tiempo_desempleado_meses) > Number(row.anios_vida_profesional_normalizados) * 12) {
-            row.tiempo_desempleado_meses = row.tiempo_desempleado = null;
-            quality.tiempo_desempleado = { estado: 'invalida', detalle: 'El desempleo declarado supera la vida profesional declarada.' };
+            const bareNumber = /^\d+(?:[.,]\d+)?$/.test(cleanString(originals[field]));
+            quality[field] = { estado: result.estado, detalle: result.detalle ?? (kind === 'desempleo' && bareNumber
+                ? 'Convencion metodologica aplicada a numeros sin unidad: meses.'
+                : undefined) };
         }
         // Ausencias justificadas por saltos conocidos. Nunca borrar respuestas historicas.
         const notApplicable = (fields: string[]) => fields.forEach(field => {
@@ -284,7 +313,8 @@ export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'sin_d
 
 export function inspectHeaders(headers: string[], type: SurveyType) {
     const detected = new Set(headers.map(h => mappedField(h, type)).filter(Boolean));
-    const expected = Object.keys(type === 'encuesta_titulados' ? graduateFieldLabels : employerFieldLabels);
+    const expected = Object.keys(type === 'encuesta_titulados' ? graduateFieldLabels : employerFieldLabels)
+        .filter(field => field !== 'financiamiento_posgrado_futuro' && field !== 'participacion_plan_estrategico');
     const missing = expected.filter(field => !detected.has(field));
     const errors = missing.length ? [`El archivo está incompleto para la encuesta seleccionada. Faltan ${missing.length} columnas: ${missing.slice(0, 6).map(fieldLabel).join(', ')}${missing.length > 6 ? ' y otras más' : ''}. Usa la exportación completa del docente o comprueba el tipo de encuesta seleccionado.`] : [];
     const unknownHeaders = headers.filter(h => !isAuxiliary(h) && !/^(nombre|correo electronico|hora de|ano de egreso|anio de egreso|anio egreso)/.test(normalizarTexto(h)) && !mappedField(h, type));
@@ -297,7 +327,7 @@ export function inspectHeaders(headers: string[], type: SurveyType) {
     return { errors, missing, unknownHeaders, expected: expected.length, recognized: expected.filter(f => detected.has(f)).length };
 }
 
-export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'sin_definir') {
+export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'meses') {
     if (rows.length > MAX_ROWS) throw new UserFacingError(`Este archivo tiene demasiadas respuestas. Usa archivos con hasta ${MAX_ROWS} respuestas.`);
     const headerReview = inspectHeaders(Object.keys(rows[0] ?? {}), type);
     const errors = [...headerReview.errors];
@@ -385,9 +415,9 @@ export function sourceRecordKey(row: Row, type: SurveyType): string | null {
 export function normalizeStored(row: Row, type: SurveyType): Row {
     if (row.version_mapeo === MAPPING_VERSION) return row;
     if (row.raw_data && typeof row.raw_data === 'object' && !Array.isArray(row.raw_data)) {
-        const quality = row.calidad_datos as Record<string, Quality> | undefined;
-        const recordedUnit = quality?.tiempo_desempleado?.detalle?.match(/Unidad sin escribir confirmada durante la carga: (meses|anios)\./)?.[1] as UnitPolicy | undefined;
-        const prepared = prepareRow(row.raw_data as Row, type, recordedUnit ?? 'sin_definir');
+        // Historical unit selections cannot override the audited Activity III
+        // convention: bare unemployment numbers are months.
+        const prepared = prepareRow(row.raw_data as Row, type, 'meses');
         return { ...row, ...prepared };
     }
     return row;

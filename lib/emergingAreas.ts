@@ -1,63 +1,103 @@
 import { normalizarTexto } from './dataMappers';
 import type { Row } from './importPipeline';
 
-export const THEMATIC_VERSION = 'areas-2026-10-29.2';
-export const emergingRules = [
-    { id: 'ia', nombre: 'Inteligencia artificial y aprendizaje automático', patron: /\b(ia|ai|inteligencia artificial|inteligente artificial|inteligencia artifical|machine learning|maching learning|aprendizaje automatico|deep learning|modelos generativos|ia generativa|agentes inteligentes)\b/ },
-    { id: 'seguridad', nombre: 'Ciberseguridad y protección de datos', patron: /\b(ciberseguridad|ciber seguridad|ciber|cybersecurity|seguridad informatica|seguridad de (la informacion|datos|sistemas)|proteccion de datos|pentesting|informatica forense|informatica forence)\b/ },
-    { id: 'datos', nombre: 'Datos y analítica', patron: /\b(big data|ciencia de datos|ingenier[oa]s? de datos|analitica|analisis de datos|business intelligence|bi|bases? de datos|data science|data warehouse)\b|^datos$/ },
-    { id: 'software', nombre: 'Desarrollo y arquitectura de software', patron: /\b(software|programacion|desarrollo web|desarrollo movil|desarrollo de aplicaciones|desarrollo y soporte|devs|apis|microservicios|devops|arquitectura de sistemas|ingenieria de software)\b/ },
-    { id: 'automatizacion', nombre: 'Automatización, IoT e industria 4.0', patron: /\b(iot|internet de las cosas|robotica|automatizacion|industria 4[ .]0)\b/ },
-    { id: 'nube', nombre: 'Computación en la nube e infraestructura', patron: /\b(cloud|aws|azure|gcp|nube|infraestructura|servidores|redes de (datos|computadoras))\b/ },
-    { id: 'gestion', nombre: 'Gestión, negocio e innovación digital', patron: /\b(transformacion digital|innovacion|gestion de proyectos|emprendimiento|negocio|negocios|gestion empresarial|product owner|marketing)\b/ },
-    { id: 'transversales', nombre: 'Habilidades transversales y ética', patron: /\b(etica|liderazgo|comunicacion|trabajo en equipo|habilidades blandas|pensamiento critico)\b/ },
-    { id: 'general', nombre: 'Formación general y adaptación tecnológica', patron: /\b(formacion general|adaptacion tecnologica|adaptabilidad|aprendizaje continuo|actualizacion tecnologica|nuevas tecnologias)\b/ },
-    { id: 'blockchain', nombre: 'Blockchain y tecnologías descentralizadas', patron: /\b(blockchain|tecnologias descentralizadas|cadena de bloques)\b/ },
-    { id: 'interoperabilidad', nombre: 'Interoperabilidad y estándares sectoriales', patron: /\b(interoperabilidad|integracion de sistemas|estandares sectoriales|estandares de salud|hl7|fhir)\b/ },
+export const THEMATIC_VERSION = 'employer-themes-2026-12-19.1';
+export type ThemeField = 'areas_emergentes_importantes' | 'herramientas_tecnologicas_demandadas';
+type ThemeRule = { id: string; nombre: string; patron: RegExp };
+
+// Taxonomía armonizada con las tablas 9 y 10 de la Actividad III.
+const common: ThemeRule[] = [
+    { id: 'ia', nombre: 'Inteligencia artificial', patron: /\b(ia|ai|inteligencia artificial|inteligente artificial|machine learning|maching learning|aprendizaje automatico|deep learning|mlops|modelos generativos|ia generativa|agentes inteligentes|agentes de ia|generacion de prompts|prompts?|claude|opencode|antigravity|copilot|codex|cursor)\b/ },
+    { id: 'seguridad', nombre: 'Seguridad y redes', patron: /\b(ciberseguridad|ciber seguridad|cybersecurity|seguridad informatica|seguridad de sistemas|seguridad de redes|seguridad|redes|networking|telecomunicaciones|pentesting|informatica forense|informatica forence|proteccion de datos)\b/ },
+    { id: 'desarrollo', nombre: 'Desarrollo y programación', patron: /\b(desarrollo|programacion|programacion movil|desarrollo web|desarrollo movil|desarrollo de aplicaciones|software|ingenieria de software|arquitectura de software|lenguajes? de programacion|python|phyton|java(script)?|typescript|c\+\+|c#|rust|kotlin|flutter|react|angular|spring|next|backend|frontend|apis?|microservicios|frameworks?|entornos de desarrollo|herramientas web|herramientas de (diseno|diseño) de programas|diseno de programas|git|github|git hub|control de versiones|postman|qodo|cursor|opencode|claude code|antigravity|qa|testing|pruebas|automatizacion de pruebas|bpm)\b/ },
+    { id: 'datos', nombre: 'Datos y analítica', patron: /\b(datos|data|analisis de datos|analitica|ciencia de datos|big data|data warehouse|business intelligence|power bi|tableau|sql|bases? de datos|base de datos|postgresql|mysql|oracle|sql server|pandas|numpy|pinecone|bi)\b/ },
+    { id: 'gestion', nombre: 'Gestión y habilidades blandas', patron: /\b(gestion|administrativ[oa]s?|ventas|vision de negocio|transformacion digital|innovacion|emprendimiento|product owner|scrum|agil|jira|trello|kanban|proyectos?|habilidades blandas|comunicacion|oratoria|trabajo en grupo|trabajo en equipo|eficiencia|productividad|prompts? buenos|criterio tecnico|adaptacion|adaptarse|mercado|responsabilidad|liderazgo|negocio)\b/ },
+    { id: 'nube', nombre: 'Nube y DevOps', patron: /\b(cloud|nube|aws|amazon web services|azure|microsoft azure|gcp|google cloud|devops|devsecops|docker|dockers|contenedores|kubernetes|terraform|ci\s*cd|serverless|vercel|supabase|infraestructura hibrida)\b/ },
+    { id: 'infraestructura', nombre: 'Infraestructura y tecnologías emergentes', patron: /\b(infraestructura|servidores|linux|hardware|iot|internet de las cosas|robotica|automatizacion|industria 4\s*0|digital twins?|blockchain|edge computing|interoperabilidad|hl7|fhir|mcp|bim|biometrico|equipos biometricos|mantenimiento industrial|vision artificial|tecnologias emergentes)\b/ },
 ];
-export type ThemeOverride = { etiquetas: string[]; nota: string; revisado_por?: string; revisado_utc?: string; original: string };
-export function originalEmerging(row: Row) {
-    return String((row.respuestas_originales as Row | undefined)?.areas_emergentes_importantes ?? row.areas_emergentes_importantes ?? '');
+
+export const emergingRules = common.map(r => ({ ...r, patron: r.patron }));
+export const toolRules = common;
+export type ThemeOverride = { etiquetas: string[]; nota: string; revisado_por?: string; revisado_utc?: string; original: string; invalida?: boolean; motivo_invalida?: string };
+
+export function originalTheme(row: Row, field: ThemeField) {
+    return String((row.respuestas_originales as Row | undefined)?.[field] ?? row[field] ?? '');
 }
-export function classifyEmerging(original: string, override?: ThemeOverride | null) {
-    const hasResponse = !!original.trim(), etiquetas: string[] = [];
-    // Variantes presentes en las fuentes: sugerir etiqueta, exigir revisión de la interpretación.
-    let ambiguas = /\b(inteligente artificial|inteligencia artifical|maching learning|informatica forence|ciber)\b/.test(normalizarTexto(original));
-    for (const rule of emergingRules) {
-        // Segmentar frases; conservar la alerta cuando hay una mención negada o ambigua.
-        const clauses = original.split(/[;,\n!?]|(?<!\d)\.(?!\d)/).map(normalizarTexto);
-        for (const clause of clauses) {
-            const match = rule.patron.exec(clause);
-            if (!match) continue;
-            const before = clause.slice(0, match.index);
-            if (/\b(no|sin|nunca)\b(?:\s+\w+){0,3}\s*$/.test(before) && !/\bno solo\b/.test(before)) { ambiguas = true; continue; }
-            if (!etiquetas.includes(rule.id)) etiquetas.push(rule.id);
-        }
+export const originalEmerging = (row: Row) => originalTheme(row, 'areas_emergentes_importantes');
+const overrideFor = (row: Row, field: ThemeField) => (field === 'areas_emergentes_importantes' ? row.clasificacion_areas : row.clasificacion_herramientas) as ThemeOverride | undefined;
+
+export function classifyTheme(original: string, override?: ThemeOverride | null) {
+    const hasResponse = !!original.trim(), text = normalizarTexto(original), labels: string[] = [];
+    const invalidReason = hasResponse && /^(ll|h|g|n\/a|na|no aplica|respuesta invalida)$/.test(text) ? `Respuesta sin contenido interpretable: «${original.trim()}»` : '';
+    const noResponse = !hasResponse;
+    const clauses = original.split(/[;,\n!?]|(?<!\d)[.](?!\d)/).map(normalizarTexto);
+    for (const rule of common) {
+        const matched = clauses.some(clause => {
+            const found = rule.patron.exec(clause);
+            if (!found) return false;
+            const before = clause.slice(0, found.index);
+            return !(/\b(no|sin|nunca)\b(?:\s+\w+){0,3}\s*$/.test(before) && !/\bno solo\b/.test(before));
+        });
+        if (matched) labels.push(rule.id);
     }
-    const manual = override?.original === original && Array.isArray(override.etiquetas) && (hasResponse || !override.etiquetas.length) && override.etiquetas.every(id => emergingRules.some(r => r.id === id));
-    const selected = manual ? [...new Set(override.etiquetas)] : etiquetas;
-    const noSabe = /^(no sabe|no se|no (tengo|tenemos) conocimiento\b)/.test(normalizarTexto(original));
-    const noInterpretable = !selected.length && hasResponse && normalizarTexto(original).length < 3;
-    return { original, etiquetas: selected, metodo: manual ? 'Revisión manual' : THEMATIC_VERSION,
-        estado: !hasResponse ? 'sin_respuesta' : selected.length ? 'clasificable' : noSabe ? 'no_sabe' : noInterpretable ? 'no_interpretable' : 'sin_clasificar',
-        requiereRevision: !manual && (hasResponse && (!selected.length || ambiguas)),
-        nota: manual ? override.nota : ambiguas ? 'Mención negada o ambigua; revisar contexto.' : '',
-        revisadoUTC: manual ? override.revisado_utc ?? null : null,
-        revisadoPor: manual ? override.revisado_por ?? null : null };
+    const legacyCategoryMap: Record<string,string> = { software:'desarrollo', automatizacion:'infraestructura', blockchain:'infraestructura', interoperabilidad:'infraestructura', transversales:'gestion', general:'gestion' };
+    const validManual = override?.original === original && Array.isArray(override.etiquetas) && override.etiquetas.every(id => typeof id === 'string' && /^[a-z0-9_-]{1,80}$/.test(id));
+    const manual = validManual;
+    const selected = override?.original === original && override.invalida ? [] : manual ? [...new Set(override!.etiquetas.map(id=>legacyCategoryMap[id] ?? id))] : [...new Set(labels)];
+    const invalid = override?.original === original && override.invalida ? true : !!invalidReason;
+    const noMatch = hasResponse && !invalid && selected.length === 0;
+    return {
+        original, etiquetas: selected,
+        metodo: manual || (override?.original === original && override.invalida) ? 'manual' : 'automatico',
+        estado: noResponse ? 'sin_respuesta' : invalid ? 'invalida' : manual ? 'clasificada_manualmente' : selected.length ? 'clasificada_automaticamente' : 'sin_coincidencia_tematica',
+        estadoRevision: manual ? 'revisada' : noResponse ? 'sin_respuesta' : (invalid || noMatch) ? 'pendiente_revision' : 'sin_revision_pendiente',
+        motivoInvalida: override?.original === original && override.invalida ? (override.motivo_invalida ?? '') : invalidReason,
+        requiereRevision: hasResponse && !manual && (invalid || noMatch),
+        nota: override?.original === original ? override.nota : '',
+        revisadoUTC: override?.original === original ? override.revisado_utc ?? null : null,
+        revisadoPor: override?.original === original ? override.revisado_por ?? null : null,
+        valida: hasResponse && !invalid,
+    };
 }
-export function summarizeEmerging(rows: Row[]) {
+// Compatibilidad para consumidores antiguos del módulo; los agregados nuevos usan el catálogo de la Actividad III.
+export function classifyEmerging(original: string, override?: ThemeOverride | null) {
+    const result = classifyTheme(original, override);
+    const text = normalizarTexto(original);
+    const legacy = result.etiquetas.filter(id => !(id === 'infraestructura' && /\b(blockchain|cadena de bloques|iot|internet de las cosas|automatizacion)\b/.test(text)));
+    if (/\b(blockchain|cadena de bloques)\b/.test(text)) legacy.push('blockchain');
+    if (/\b(iot|internet de las cosas|automatizacion)\b/.test(text)) legacy.push('automatizacion');
+    return { ...result, etiquetas: [...new Set(legacy)], requiereRevision: result.requiereRevision || /\b(no|sin|nunca)\b/.test(text) };
+}
+
+export function summarizeThemesForField(rows: Row[], field: ThemeField, customCategories: { id: string; nombre: string }[] = []) {
     const respuestas = rows.map((row, i) => ({ referencia: String(row.id ?? `fila-${row.fila_origen ?? i + 2}`), fila: row.fila_origen ?? i + 2,
         archivo: String(row.archivo_nombre ?? ''), archivoSha256: String(row.archivo_sha256 ?? ''), hoja: String(row.hoja_origen ?? ''),
-        ...classifyEmerging(originalEmerging(row), row.clasificacion_areas as ThemeOverride | undefined) }));
-    const clasificables = respuestas.filter(r => r.etiquetas.length).length;
-    return { total: rows.length, clasificables, sinRespuesta: respuestas.filter(r => r.estado === 'sin_respuesta').length,
-        sinClasificar: respuestas.filter(r => r.estado !== 'sin_respuesta' && !r.etiquetas.length).length,
-        noSabe: respuestas.filter(r => r.estado === 'no_sabe').length,
-        noInterpretable: respuestas.filter(r => r.estado === 'no_interpretable').length,
-        requierenRevision: respuestas.filter(r => r.requiereRevision).length, respuestas,
-        categorias: emergingRules.map(rule => {
-            const cantidad = respuestas.filter(r => r.etiquetas.includes(rule.id)).length;
-            return { id: rule.id, nombre: rule.nombre, cantidad, porcentajeTotal: rows.length ? cantidad / rows.length * 100 : null,
-                porcentajeClasificables: clasificables ? cantidad / clasificables * 100 : null };
-        }).sort((a, b) => b.cantidad - a.cantidad), version: THEMATIC_VERSION };
+        ...classifyTheme(originalTheme(row, field), overrideFor(row, field)) }));
+    const validas = respuestas.filter(r => r.valida).length;
+    const sinRespuesta = respuestas.filter(r => r.estado === 'sin_respuesta').length;
+    const invalidas = respuestas.filter(r => r.estado === 'invalida').length;
+    const sinCoincidencia = respuestas.filter(r => r.estado === 'sin_coincidencia_tematica').length;
+    const categorias = common.map(rule => {
+        const cantidad = respuestas.filter(r => r.etiquetas.includes(rule.id)).length;
+        const porcentaje = validas ? Number((cantidad / validas * 100).toFixed(2)) : 0;
+        return { id: rule.id, nombre: rule.nombre, cantidad, porcentaje, porcentajeTotal: porcentaje, porcentajeClasificables: porcentaje, base_valida: validas };
+    });
+    for (const rule of customCategories) {
+        const cantidad = respuestas.filter(r => r.etiquetas.includes(rule.id)).length;
+        const porcentaje = validas ? Number((cantidad / validas * 100).toFixed(2)) : 0;
+        categorias.push({ id: rule.id, nombre: rule.nombre, cantidad, porcentaje, porcentajeTotal: porcentaje, porcentajeClasificables: porcentaje, base_valida: validas });
+    }
+    const pctSinCoincidencia = validas ? Number((sinCoincidencia / validas * 100).toFixed(2)) : 0;
+    categorias.push({ id: 'sin_coincidencia', nombre: 'Sin coincidencia temática', cantidad: sinCoincidencia, porcentaje: pctSinCoincidencia, porcentajeTotal: pctSinCoincidencia, porcentajeClasificables: pctSinCoincidencia, base_valida: validas });
+    const ranked = categorias.filter(c => c.id !== 'sin_coincidencia' && c.cantidad > 0).sort((a,b)=>b.cantidad-a.cantidad);
+    const pctLabel = (value:number) => value.toLocaleString('es-BO',{minimumFractionDigits:2,maximumFractionDigits:2});
+    const interpretation = !validas ? 'No hay respuestas válidas para interpretar esta pregunta.' : ranked.length
+        ? `De ${validas} respuestas válidas, el tema más mencionado es ${ranked[0].nombre} (${ranked[0].cantidad}; ${pctLabel(ranked[0].porcentaje)} %).${ranked[1] ? ` Le sigue ${ranked[1].nombre} (${ranked[1].cantidad}; ${pctLabel(ranked[1].porcentaje)} %).` : ''} Las respuestas se codifican como multietiqueta; una persona puede aportar a varias categorías.`
+        : `De ${validas} respuestas válidas, ninguna obtuvo coincidencia temática; ${sinCoincidencia} quedan pendientes de revisión.`;
+    return { total: rows.length, validas, respondieron: respuestas.filter(r => r.estado !== 'sin_respuesta').length, invalidas, sinRespuesta,
+        sinCoincidencia, clasificables: respuestas.filter(r => r.etiquetas.length).length, conCoincidencia: respuestas.filter(r => r.etiquetas.length).length, respuestasValidas: validas,
+        sinClasificar: sinCoincidencia + invalidas, noSabe: 0, noInterpretable: invalidas,
+        requierenRevision: respuestas.filter(r => r.requiereRevision).length, respuestas, categorias, version: THEMATIC_VERSION,
+        totalSelecciones: categorias.filter(c=>c.id!=='sin_coincidencia').reduce((sum, c) => sum + c.cantidad, 0), campo: field, interpretacion: interpretation };
 }
+export function summarizeEmerging(rows: Row[]) { return summarizeThemesForField(rows, 'areas_emergentes_importantes'); }

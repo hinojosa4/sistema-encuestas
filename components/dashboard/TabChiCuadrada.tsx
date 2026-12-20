@@ -19,7 +19,10 @@ export function TabChiCuadrada({ summary: s }: { summary: FinancingSummary }) {
         </div>
 
         <div className="grid items-start gap-5 lg:grid-cols-3">
-            <div className="lg:col-span-2"><Distribution title="Fuentes utilizadas en programas cursados" description="Cada persona cuenta una vez en una categoría reconocida del instrumento original." data={s.distribucion} /></div>
+            <div className="space-y-5 lg:col-span-2">
+                <Distribution title="Fuentes utilizadas en programas cursados" description="Distribución detallada de las tres categorías de la Actividad III; porcentajes sobre las respuestas válidas." data={s.distribucion} fractionDigits={2} />
+                <Distribution title="Financiamiento agrupado" description="Comparación entre recursos propios y becas parciales o totales, calculada desde las mismas respuestas válidas." data={s.distribucionAgrupada} fractionDigits={2} tone="teal" />
+            </div>
             <aside className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
                 <h3 className="font-semibold text-slate-900">Resumen del financiamiento declarado</h3>
                 <p className="mt-3 text-sm leading-relaxed text-slate-700">{leader ? `${leader.cantidad} de ${s.fuentesValidas} personas (${percentLabel(leader.cantidad / s.fuentesValidas * 100)}) utilizaron ${leader.nombre.toLowerCase()}, la fuente más frecuente de esta muestra.` : 'No hay fuentes reconocidas para identificar la más frecuente.'}</p>
@@ -33,37 +36,12 @@ export function TabChiCuadrada({ summary: s }: { summary: FinancingSummary }) {
                 <p className="mt-3 text-xs">Las razones se cuentan una sola vez por respuesta. Los originales se conservan; no se asigna «Recursos propios» a los vacíos ni se incorpora interés futuro como un nivel cursado.</p>
         </section>
 
-        {/* Panel de directrices estratégicas para la gestión institucional */}
         <article className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm">
-            <div className="flex items-center gap-2 mb-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-600"></span>
-                <h3 className="font-bold text-slate-900 text-base">Directrices y recomendaciones para la gestión institucional</h3>
-            </div>
-            <p className="text-xs text-slate-500 leading-relaxed">
-                Orientaciones directas para la dirección de carrera basadas en la interpretación empírica de las restricciones financieras detectadas.
-            </p>
-            <div className="grid gap-4 md:grid-cols-3 mt-4">
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                    <p className="text-xs font-bold uppercase tracking-wider text-umss-azul">1. Vulnerabilidad Financiera Crítica</p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                        El <strong>91,84%</strong> de los titulados financió su formación con <strong>recursos propios</strong>. La dependencia del bolsillo personal es casi total; solo el 8,16% accedió a becas parciales o totales.
-                    </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                    <p className="text-xs font-bold uppercase tracking-wider text-umss-azul">2. Convenios con Entidades Bancarias</p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                        La ausencia de créditos educativos en la muestra sustenta la necesidad de que la UMSS firme <strong>convenios interinstitucionales con la banca</strong> para habilitar líneas de crédito educativo a tasas preferenciales y plazos flexibles.
-                    </p>
-                </div>
-                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                    <p className="text-xs font-bold uppercase tracking-wider text-umss-azul">3. Patrocinio y Fondo de Becas FCyT</p>
-                    <p className="mt-2 text-xs leading-relaxed text-slate-700">
-                        Gestionar <strong>alianzas de patrocinio con empresas de software</strong> (becas corporativas a cambio de pasantías o proyectos) y diversificar los programas de becas parciales de la Dirección de Posgrado para maestrías.
-                    </p>
-                </div>
-            </div>
+            <h3 className="font-semibold text-slate-900">Interpretación del financiamiento histórico</h3>
+            <p className="mt-3 text-sm leading-relaxed text-slate-700">{s.interpretacion}</p>
+            <p className="mt-2 text-xs leading-relaxed text-slate-600">La fuente histórica describe programas cursados y no permite concluir qué opciones de crédito o apoyo futuro se utilizaron o estarán disponibles.</p>
         </article>
 
-        <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm leading-relaxed text-slate-600"><h3 className="font-semibold text-slate-900">Qué falta conocer para estudios futuros</h3><p className="mt-3">Para analizar financiamiento futuro debe preguntarse «¿Qué nivel desea estudiar?» y «¿Cuál sería su principal fuente de financiamiento?». La encuesta disponible no distingue becas estatales de empresariales ni pregunta por créditos educativos futuros. Los datos de esta vista describen programas cursados.</p></section>
+        <section className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm leading-relaxed text-slate-700"><h3 className="font-semibold text-slate-900">Financiamiento futuro de estudios</h3><p className="mt-3">{s.notaFinanciamientoFuturo}</p><p className="mt-2 text-xs">Para futuras encuestas o importaciones se admite la variable opcional de fuente prevista, con categorías Recursos propios, Becas, Préstamos educativos, Apoyo empresarial y Otros. Esta variable es distinta del financiamiento de emprendimientos, que se informa en la sección de empleabilidad.</p></section>
     </section>;
 }

@@ -16,15 +16,18 @@ export function Indicator({ label, value, unit, detail }: {
     </article>;
 }
 
-export function Distribution({ title, description, data, cumulative = false, tone = 'blue' }: {
+export function Distribution({ title, description, data, cumulative = false, tone = 'blue', fractionDigits = 1, denominator, denominatorLabel }: {
     title: string; description: string; data: { nombre: string; cantidad: number }[];
-    cumulative?: boolean; tone?: 'blue' | 'teal';
+    cumulative?: boolean; tone?: 'blue' | 'teal'; fractionDigits?: number;
+    denominator?: number; denominatorLabel?: string;
 }) {
     const [table, setTable] = useState(false);
     const total = data.reduce((n, r) => n + r.cantidad, 0);
+    const base = denominator ?? total;
+    const formatPct = (v: number) => `${v.toLocaleString('es-BO', { minimumFractionDigits: fractionDigits, maximumFractionDigits: fractionDigits })}%`;
     const rows = data.map((r, index) => {
         const running = data.slice(0, index + 1).reduce((n, row) => n + row.cantidad, 0);
-        return { ...r, pct: total ? r.cantidad / total * 100 : 0, accumulated: total ? running / total * 100 : 0 };
+        return { ...r, pct: base ? r.cantidad / base * 100 : 0, accumulated: base ? running / base * 100 : 0 };
     });
     return <article className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -35,15 +38,15 @@ export function Distribution({ title, description, data, cumulative = false, ton
                 </button>)}
             </div>}
         </div>
-        {total > 0 && <p className="mt-4 mb-5 text-xs font-medium text-slate-600">Base: {total} respuestas válidas</p>}
+        {total > 0 && <p className="mt-4 mb-5 text-xs font-medium text-slate-600">Base: {denominatorLabel ?? `${base} respuestas válidas`}</p>}
         {!total ? <p className="mt-3 text-sm text-slate-500">Sin respuestas válidas.</p> : table ? <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm"><caption className="sr-only">{title}. Frecuencias sobre {total} respuestas válidas.</caption>
+            <table className="w-full text-left text-sm"><caption className="sr-only">{title}. Frecuencias sobre {denominatorLabel ?? `${total} respuestas válidas`}.</caption>
                 <thead className="border-b border-slate-200 text-xs text-slate-500"><tr><th scope="col" className="pb-3 pr-3 font-medium">Categoría</th><th scope="col" className="pb-3 px-3 text-right font-medium">Cantidad</th><th scope="col" className="pb-3 pl-3 text-right font-medium">%</th>{cumulative && <th scope="col" className="pb-3 pl-3 text-right font-medium">% acumulado</th>}</tr></thead>
-                <tbody className="divide-y divide-slate-100">{rows.map(r => <tr key={r.nombre}><th scope="row" className="py-3 pr-3 font-normal text-slate-700">{r.nombre}</th><td className="px-3 text-right tabular-nums">{r.cantidad}</td><td className="pl-3 text-right tabular-nums">{percentLabel(r.pct)}</td>{cumulative && <td className="pl-3 text-right tabular-nums">{percentLabel(r.accumulated)}</td>}</tr>)}</tbody>
-                <tfoot className="border-t border-slate-200 font-semibold"><tr><th scope="row" className="pt-3">Total</th><td className="px-3 pt-3 text-right">{total}</td><td className="pl-3 pt-3 text-right">100%</td>{cumulative && <td className="pl-3 pt-3 text-right">100%</td>}</tr></tfoot>
+                <tbody className="divide-y divide-slate-100">{rows.map(r => <tr key={r.nombre}><th scope="row" className="py-3 pr-3 font-normal text-slate-700">{r.nombre}</th><td className="px-3 text-right tabular-nums">{r.cantidad}</td><td className="pl-3 text-right tabular-nums">{formatPct(r.pct)}</td>{cumulative && <td className="pl-3 text-right tabular-nums">{formatPct(r.accumulated)}</td>}</tr>)}</tbody>
+                <tfoot className="border-t border-slate-200 font-semibold"><tr><th scope="row" className="pt-3">Total</th><td className="px-3 pt-3 text-right">{total}</td><td className="pl-3 pt-3 text-right">{formatPct(base ? total / base * 100 : 0)}</td>{cumulative && <td className="pl-3 pt-3 text-right">{formatPct(100)}</td>}</tr></tfoot>
             </table>
         </div> : <div className="space-y-5" role="list" aria-label={title}>{rows.map(r => <div key={r.nombre} role="listitem">
-            <div className="mb-2 flex items-baseline justify-between gap-4 text-sm"><span className="leading-snug text-slate-700">{r.nombre}</span><span className="shrink-0 tabular-nums font-semibold text-slate-900">{percentLabel(r.pct)} <span className="ml-1 text-xs font-normal text-slate-500">({r.cantidad})</span></span></div>
+            <div className="mb-2 flex items-baseline justify-between gap-4 text-sm"><span className="leading-snug text-slate-700">{r.nombre}</span><span className="shrink-0 tabular-nums font-semibold text-slate-900">{formatPct(r.pct)} <span className="ml-1 text-xs font-normal text-slate-500">({r.cantidad})</span></span></div>
             <div aria-hidden="true" className="h-2.5 overflow-hidden rounded-full bg-slate-100"><div className={`h-full rounded-full ${tone === 'teal' ? 'bg-teal-600' : 'bg-umss-azul'}`} style={{ width: `${r.pct}%` }} /></div>
         </div>)}</div>}
     </article>;

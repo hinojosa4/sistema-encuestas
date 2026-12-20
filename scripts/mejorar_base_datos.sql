@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS public.encuesta_titulados (
     nivel_posgrado_cursado TEXT,
     institucion_posgrado_cursado TEXT,
     financiamiento_posgrado_cursado TEXT,
+    financiamiento_posgrado_futuro TEXT,
     nombre_programa_cursado TEXT,
     interes_futuro_posgrado TEXT,
     area_interes_posgrado TEXT,
@@ -112,6 +113,7 @@ CREATE TABLE IF NOT EXISTS public.encuesta_empleadores (
     consulta_pertinencia_formacion NUMERIC,
     busqueda_talento_umss NUMERIC,
     consulta_procesos_autoevaluacion NUMERIC,
+    participacion_plan_estrategico NUMERIC,
     raw_data JSONB
 );
 
@@ -127,6 +129,7 @@ ALTER TABLE public.encuesta_titulados
     ADD COLUMN IF NOT EXISTS otra_asignatura_ventaja TEXT,
     ADD COLUMN IF NOT EXISTS otra_asignatura_menos_util TEXT,
     ADD COLUMN IF NOT EXISTS raw_data JSONB,
+    ADD COLUMN IF NOT EXISTS financiamiento_posgrado_futuro TEXT,
     ADD COLUMN IF NOT EXISTS respuesta_origen_id TEXT,
     ADD COLUMN IF NOT EXISTS correo_microsoft TEXT,
     ADD COLUMN IF NOT EXISTS nombre_microsoft TEXT,
@@ -313,3 +316,7 @@ FROM pg_catalog.pg_policies
 WHERE schemaname = 'public'
   AND tablename IN ('encuesta_titulados', 'encuesta_empleadores', 'importaciones_encuestas')
 ORDER BY tablename, policyname;
+
+-- I3.16: variable reservada para futuras encuestas; no existen respuestas en el instrumento actual.
+ALTER TABLE public.encuesta_empleadores
+    ADD COLUMN IF NOT EXISTS participacion_plan_estrategico NUMERIC;
