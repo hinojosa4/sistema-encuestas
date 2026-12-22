@@ -69,7 +69,7 @@ test('login: solo permite destinos internos conocidos', () => {
   for(const destination of ['/dashboard','/upload','/administracion']) assert.equal(loginDestination(destination),destination);
   for(const destination of ['https://evil.example','//evil.example','/\\evil.example','/dashboard?next=https://evil.example','javascript:alert(1)',null,{},'']) assert.equal(loginDestination(destination),'/upload');
   assert.equal(DEFAULT_ADMIN_PATH,'/upload');
-  assert.deepEqual(adminNavigation.map(item=>item.href),['/upload','/dashboard','/administracion']);
+  assert.deepEqual(adminNavigation.map(item=>item.href),['/upload','/dashboard','/encuestas','/administracion']);
   assert.equal(isWorkspacePath('/'),false);
   assert.equal(isWorkspacePath('/login'),false);
   assert.equal(isWorkspacePath('/dashboard'),true);

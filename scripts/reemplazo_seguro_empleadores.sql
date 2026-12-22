@@ -165,7 +165,28 @@ BEGIN
     ELSE UPDATE public.encuesta_empleadores SET clasificacion_herramientas=result WHERE id=p_id; END IF;
     RETURN result;
 END $$;
+CREATE OR REPLACE FUNCTION public.restaurar_tema_automatico_empleador(p_id BIGINT,p_campo TEXT,p_original TEXT,p_nota TEXT)
+RETURNS JSONB LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+DECLARE r public.encuesta_empleadores; previo JSONB; prop TEXT; result JSONB;
+BEGIN
+    IF NOT public.es_administrador() THEN RAISE EXCEPTION 'Acceso denegado' USING ERRCODE = '42501'; END IF;
+    IF p_campo IS NULL OR p_campo NOT IN ('areas_emergentes_importantes','herramientas_tecnologicas_demandadas') OR COALESCE(length(btrim(p_nota)),0)<1 OR length(p_nota)>1000
+    THEN RAISE EXCEPTION 'Restauración inválida' USING ERRCODE = '22023'; END IF;
+    SELECT * INTO r FROM public.encuesta_empleadores WHERE id=p_id FOR UPDATE;
+    IF NOT FOUND OR COALESCE(r.respuestas_originales->>p_campo,to_jsonb(r)->>p_campo,'') IS DISTINCT FROM p_original
+    THEN RAISE EXCEPTION 'La respuesta cambió; recargue' USING ERRCODE = '40001'; END IF;
+    prop := CASE p_campo WHEN 'areas_emergentes_importantes' THEN 'clasificacion_areas' ELSE 'clasificacion_herramientas' END;
+    previo := to_jsonb(r)->prop;
+    IF previo IS NULL OR previo='null'::jsonb THEN RAISE EXCEPTION 'No existe una clasificación manual para restaurar' USING ERRCODE = '22023'; END IF;
+    result := jsonb_build_object('restaurada_clasificacion_automatica',true,'original',p_original,'nota',btrim(p_nota),'revisado_por',auth.uid(),'revisado_utc',now());
+    INSERT INTO public.revisiones_temas_empleadores(empleador_id,respuesta_hash,campo,usuario_id,anterior,nueva) VALUES(p_id,r.respuesta_hash,p_campo,auth.uid(),previo,result);
+    IF p_campo='areas_emergentes_importantes' THEN UPDATE public.encuesta_empleadores SET clasificacion_areas=NULL WHERE id=p_id;
+    ELSE UPDATE public.encuesta_empleadores SET clasificacion_herramientas=NULL WHERE id=p_id; END IF;
+    RETURN result;
+END $$;
 REVOKE ALL ON FUNCTION public.revisar_temas_empleador(BIGINT,TEXT,TEXT,TEXT[],TEXT,BOOLEAN,TEXT) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.revisar_temas_empleador(BIGINT,TEXT,TEXT,TEXT[],TEXT,BOOLEAN,TEXT) TO authenticated;
+REVOKE ALL ON FUNCTION public.restaurar_tema_automatico_empleador(BIGINT,TEXT,TEXT,TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.restaurar_tema_automatico_empleador(BIGINT,TEXT,TEXT,TEXT) TO authenticated;
 COMMIT;
 NOTIFY pgrst, 'reload schema';

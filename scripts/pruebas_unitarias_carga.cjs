@@ -17,6 +17,8 @@ const employerRoles = require('../lib/employerRoles.ts');
 const competencies = require('../lib/competencies.ts');
 const reports = require('../lib/reports.ts');
 const { dataDictionary } = require('../lib/dataDictionary.ts');
+const dashboardDto = require('../lib/dashboardSurveyDto.ts');
+const cleanExport = require('../lib/cleanDatasetExport.ts');
 const { buildAcademicReport, buildResultsReport, UMSS_COLORS } = require('../lib/academicReport.ts');
 const { academicReportToPdf } = require('../lib/academicPdf.ts');
 const { generateReport } = require('../lib/reportService.ts');
@@ -64,6 +66,35 @@ test('egreso: valida años explícitos, calcula antigüedad y separa bases de oc
   assert.ok(JSON.stringify(model).includes('Tabla 3a Ocupación actual por cohorte'));
 });
 
+test('I4.1/I4.2: orden de empleos, antigüedad categórica y metodología consolidada', () => {
+  const result = e.resumirEmpleabilidad([
+    { cantidad_empleos_desempenados:'Más de 3', antiguedad_trabajo_actual:'Menos de 1 año' },
+    { cantidad_empleos_desempenados:'3', antiguedad_trabajo_actual:'Entre 1 a 2 años' },
+    { cantidad_empleos_desempenados:'2', antiguedad_trabajo_actual:'Entre 1 a 2 años' },
+    { cantidad_empleos_desempenados:'1', antiguedad_trabajo_actual:'desconocida' },
+  ]);
+  assert.deepEqual(result.cantidadEmpleos.distribucion.map(r=>r.nombre), ['1 empleo','2 empleos','3 empleos','Más de 3 empleos']);
+  assert.deepEqual(result.antiguedadLaboral.distribucion, [
+    { nombre:'Menos de 1 año', cantidad:1, porcentaje:33.33 },
+    { nombre:'Entre 1 a 2 años', cantidad:2, porcentaje:66.67 },
+  ]);
+  assert.equal(result.antiguedadLaboral.validas,3);
+  assert.equal(result.antiguedadLaboral.sinRespuesta,1);
+  const report=reports.buildReport([],[],{scope:'todos',corte:3},'2026-10-19T12:00:00.000Z');
+  assert.equal(report.tablas.filter(t=>t.nombre==='Metodologia').length,1);
+  assert.ok(report.tablas.find(t=>t.nombre==='Metodologia').filas.some(row=>String(row[0]).startsWith('Regla temática:')));
+  const academic=buildAcademicReport({...report,huella:'methodology'});
+  assert.equal(academic.sections.filter(section=>section.titulo.includes('Marco metodológico')).length,1);
+});
+
+test('I4.2: cohorte vacía conserva encabezados y CSV impide una descarga sin filas', () => {
+  const report=reports.buildReport([{ anios_vida_profesional_normalizados:10 }],[],{scope:'todos',corte:3},'2026-10-19T12:00:00.000Z');
+  const cohort=report.tablas.find(t=>t.nombre==='Egreso_Distribucion');
+  assert.deepEqual(cohort.columnas,['nombre','cantidad','porcentaje','total_respuestas_validas']);
+  assert.equal(cohort.filas.length,0);
+  assert.equal(reports.tableToCsv(cohort).split('\r\n').length,1);
+});
+
 test('lectura: columnas repetidas, CSV malformado, UTF8 y hojas vacias', () => {
   const bytes = text => new TextEncoder().encode(text).buffer;
   assert.throws(() => reader.readCsv(bytes('Edad,Edad\n1,2')), /repetid/);
@@ -91,7 +122,7 @@ test('archivo sin bytes, solo titulos y filas con metadatos sin respuestas no se
 test('columnas: esquema completo, faltantes, extras y celdas sin titulo', () => {
   for (const b of books) {
     const full = p.inspectRows(b.rows, b.type);
-    assert.equal(full.expectedFields, b.type === 'encuesta_titulados' ? 49 : 31);
+    assert.equal(full.expectedFields, b.type === 'encuesta_titulados' ? 46 : 30);
     assert.equal(full.recognizedFields, full.expectedFields);
   }
   const partial = { ...graduates.rows[0] };
@@ -810,8 +841,28 @@ test('los dos XLSX oficiales conservan todos los registros y reconocen las colum
     assert.equal(result.rows.length, b.type === 'encuesta_titulados' ? 148 : 80);
     assert.equal(read.rows.length, result.rows.length);
     assert.deepEqual(read.errors, []);
-    assert.deepEqual(result.rows[0].raw_data, b.rows[0]);
+    assert.deepEqual(result.rows[0].raw_data, p.minimizeOriginalRow(b.rows[0]));
+    const serverReview = p.inspectRows(result.rows.map(row => ({ ...row.raw_data, __rowNum__: row.fila_origen - 1 })), b.type, 'meses', Object.keys(b.rows[0]));
+    assert.deepEqual(serverReview.errors, [], 'la revalidación del servidor debe usar los encabezados originales sin reenviar valores privados');
+    assert.equal(serverReview.recognizedFields, serverReview.expectedFields);
   }
+});
+
+test('I4.6: el Excel oficial de 184 titulados se revalida tras minimizar PII sin perder columnas requeridas', { skip: !process.env.I310_GRADUATES_XLSX || !fs.existsSync(process.env.I310_GRADUATES_XLSX) }, () => {
+  const source = readFirstSheet(process.env.I310_GRADUATES_XLSX);
+  const headers = Object.keys(source[0] ?? {});
+  const client = p.inspectRows(source, 'encuesta_titulados');
+  const minimizedHeaders = Object.keys(client.rows[0]?.raw_data ?? {});
+  const server = p.inspectRows(client.rows.map(row => ({ ...row.raw_data, __rowNum__: row.fila_origen - 1 })), 'encuesta_titulados', 'meses', headers);
+  assert.equal(source.length, 184);
+  assert.equal(client.rows.length, 184);
+  assert.equal(server.rows.length, 184);
+  assert.deepEqual(client.errors, []);
+  assert.deepEqual(server.errors, []);
+  assert.equal(client.recognizedFields, 46);
+  assert.equal(server.recognizedFields, 46);
+  assert.equal(minimizedHeaders.some(header => /nombre de la empresa/i.test(header)), false, 'no se retransmite el nombre privado de empresa');
+  assert.equal(minimizedHeaders.some(header => /opini.*posgrado.*fcyt/i.test(header)), true, 'se conserva la pregunta académica requerida');
 });
 
 test('nombre y rubro distintos, preguntas adicionales y las dos otras asignaturas', () => {
@@ -820,7 +871,9 @@ test('nombre y rubro distintos, preguntas adicionales y las dos otras asignatura
   const index = graduates.rows.findIndex(r => r[h('BA')] && r[h('BD')]);
   const raw = graduates.rows[index];
   const row = p.prepareRow(raw, graduates.type);
-  assert.equal(row.empresa_trabajo_actual, /prefiero no responder/i.test(String(raw[h('BA')] ?? '')) ? null : p.cleanString(raw[h('BA')]));
+  assert.equal(Object.hasOwn(row, 'empresa_trabajo_actual'), false, 'el nombre de la organización no debe formar parte del registro preparado');
+  assert.equal(Object.keys(row.raw_data).some(header => /empresa trabajo actual|nombre de la empresa/i.test(header)), false, 'el nombre de la organización se excluye también del respaldo original');
+  assert.equal(Object.keys(row.raw_data).some(header => /opini.*posgrado.*fcyt/i.test(header)), true, 'la pregunta de opinión se conserva aunque mencione la Dirección de Posgrado');
   assert.equal(row.rubro_empresa_trabajo, p.cleanString(raw[h('BD')]).toLocaleUpperCase('es-BO'));
   for (const [col, field] of [['BS','otra_area_trabajo'],['BY','otro_cargo_actual'],['CG','antiguedad_trabajo_actual'],['CJ','medio_obtencion_trabajo'],['CM','remuneracion_mensual'],['EQ','otra_asignatura_ventaja'],['EW','otra_asignatura_menos_util']]) {
     assert.equal(row.respuestas_originales[field], raw[h(col)]);
@@ -851,6 +904,12 @@ test('escalas propias y No sabe se conservan; no se fusionan desacuerdos', () =>
   assert.notEqual(m.parseLikertValue('En desacuerdo'), m.parseLikertValue('Totalmente en desacuerdo'));
   assert.equal(m.codigoOrdinal('Satisfecho','satisfaccion'), 3);
   assert.equal(m.parseLikertValue('Satisfecho','satisfaccion'), 5);
+  assert.equal(m.codigoOrdinal(2, 'empleador'), 2);
+  assert.equal(m.parseLikertValue(2, 'empleador'), 3);
+  assert.equal(m.codigoOrdinal('Totalmente desacuerdo', 'empleador'), 1);
+  assert.equal(m.codigoOrdinal('Totalmente en desacuerdo', 'empleador'), 1);
+  assert.equal(m.codigoOrdinal('totalmente   DESACUERDO', 'empleador'), 1);
+  assert.equal(m.codigoOrdinal('Totalmente de acuerdo', 'empleador'), 3);
   const row = p.prepareRow({ confianza_carrera_formadora: 'No sabe' }, 'encuesta_empleadores');
   assert.equal(row.confianza_carrera_formadora, null);
   assert.equal(row.calidad_datos.confianza_carrera_formadora.estado, 'no_sabe');
@@ -864,10 +923,43 @@ test('bifurcaciones conservan respuestas historicas y no convierten ausencias en
     interes_red_contactos: 'NO', email_contacto: 'ejemplo@example.test',
     situacion_laboral_actual: 'Actualmente NO trabajo', ha_trabajado_antes: 'NO', tiempo_conseguir_primer_empleo: '' }, graduates.type);
   assert.equal(row.calidad_datos.nivel_posgrado_cursado.estado, 'no_aplica');
-  assert.equal(row.calidad_datos.email_contacto.estado, 'ruta_desconocida');
-  assert.equal(row.email_contacto, 'ejemplo@example.test');
+  assert.equal(row.calidad_datos.email_contacto, undefined);
+  assert.equal(row.email_contacto, undefined);
+  assert.equal(row.raw_data.email_contacto, undefined);
   assert.equal(row.tiempo_desempleado_meses, null);
   assert.equal(row.calidad_datos.tiempo_conseguir_primer_empleo.estado, 'no_aplica');
+});
+
+test('I4.5/I4.9: escalas nativas exportables, rubros originales y datos directos minimizados', () => {
+  const likert = p.prepareRow({ confianza_carrera_formadora: 'Totalmente desacuerdo', correo_electronico: 'privado@example.test' }, 'encuesta_empleadores');
+  assert.equal(likert.codigos_ordinales.confianza_carrera_formadora, 1);
+  assert.equal(likert.respuestas_originales.confianza_carrera_formadora, 'Totalmente desacuerdo');
+  assert.equal(likert.confianza_carrera_formadora, 1);
+  assert.equal(likert.correo_electronico, undefined);
+  assert.equal(likert.raw_data.correo_electronico, undefined);
+  assert.equal(likert.respuestas_originales.correo_electronico, undefined);
+  const row = p.prepareRow({ 'Rubro o sector principal de actividad de la organización': 'Análisis de datos / inteligencia de negocios', tipo_organizacion: 'Empresa privada', confianza_carrera_formadora: 'Totalmente desacuerdo' }, 'encuesta_empleadores');
+  assert.equal(row.rubro_sector, 'ANÁLISIS DE DATOS / INTELIGENCIA DE NEGOCIOS');
+  assert.equal(p.normalizeEmployerSector(row.rubro_sector), 'ANÁLISIS DE DATOS');
+  const unknownSector = p.prepareRow({ 'Rubro o sector principal de actividad de la organización': 'Sector que requiere revisión' }, 'encuesta_empleadores');
+  assert.equal(unknownSector.rubro_sector, 'SECTOR QUE REQUIERE REVISIÓN');
+  assert.equal(p.normalizeEmployerSector(unknownSector.rubro_sector), null);
+  assert.equal(unknownSector.calidad_datos.rubro_sector.estado, 'invalida');
+  const workbook = cleanExport.createCleanDatasetWorkbook([], [row]);
+  const reopened = XLSX.read(XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }), { type: 'buffer' });
+  const clean = XLSX.utils.sheet_to_json(reopened.Sheets.Empleadores_Limpios, { defval: '' });
+  assert.equal(clean[0].rubro_sector, row.rubro_sector);
+  assert.equal(clean[0].rubro_sector_categoria, 'ANÁLISIS DE DATOS');
+  assert.equal(clean[0].confianza_carrera_formadora_codigo_original, 1);
+  assert.equal(clean[0].confianza_carrera_formadora_etiqueta_original, 'Totalmente desacuerdo');
+  assert.equal(clean[0].correo_electronico, undefined);
+  const csv = cleanExport.cleanRowsToCsv([row]);
+  const roundTrip = require('papaparse').parse(csv, { header: true, skipEmptyLines: true });
+  assert.equal(roundTrip.data[0]['Rubro original de la organización'], row.rubro_sector);
+  const dto = dashboardDto.dashboardSurveyDto({ id: 7, raw_data: { correo_electronico: 'privado@example.test' }, correo_electronico: 'privado@example.test', correo_microsoft: 'privado@example.test', nombre_microsoft: 'Persona privada', respuestas_originales: { correo_electronico: 'privado@example.test', pregunta: 'respuesta' } });
+  assert.equal(JSON.stringify(dto).includes('privado@example.test'), false);
+  assert.equal(JSON.stringify(dto).includes('Persona privada'), false);
+  assert.equal(dto.respuestas_originales.pregunta, 'respuesta');
 });
 
 test('selecciones multiples: no partir comas internas; no imponer cinco respuestas historicas', () => {
@@ -920,6 +1012,8 @@ test('guardado unico sin borrado: omite historicos y transmite el lote en una so
   assert.deepEqual(result, { inserted:1, skipped:1 });
   assert.equal(writes.length, 1);
   assert.equal(writes[0].options.ignoreDuplicates, true);
+  assert.match(writes[0].rows[0].respuesta_origen_id, /^sha256:[a-f0-9]{64}$/);
+  assert.equal(JSON.stringify(writes[0].rows[0].raw_data).includes('correo'), false);
   const changed = clientMock([{ raw_data: { Id: 7 }, instrumento_origen:'form-a' }]);
   await assert.rejects(repository.savePreparedRows(changed.client, graduates.type,
     [{ raw_data:{Id:7,Edad:'diferente'}, respuesta_origen_id:'7', instrumento_origen:'form-a' }]), /ya registrado/);
@@ -928,6 +1022,55 @@ test('guardado unico sin borrado: omite historicos y transmite el lote en una so
   await assert.rejects(repository.savePreparedRows(failed.client, graduates.type, [{respuesta_hash:'nuevo'}]));
   const pages = clientMock(Array.from({length:2101},(_,id)=>({id})));
   assert.equal((await repository.readAllRows(pages.client, graduates.type)).length, 2101);
+});
+
+test('Dashboard: tolera version_mapeo ausente en esquemas anteriores sin ampliar la consulta', async () => {
+  const selects = [];
+  const client = { from() { return { select(columns) { selects.push(columns); return { order() { return { async range() {
+    if (columns.split(',').includes('version_mapeo')) return { data: null, error: { code: '42703', message: 'column encuesta_titulados.version_mapeo does not exist' } };
+    return { data: [{ id: 1, edad: 30 }], error: null };
+  } }; } }; } }; } };
+  const rows = await repository.readAllRows(client, graduates.type, 'id,version_mapeo,edad', ['version_mapeo']);
+  assert.deepEqual(rows, [{ id: 1, edad: 30 }]);
+  assert.equal(selects.length, 2);
+  assert.equal(selects[0], 'id,version_mapeo,edad');
+  assert.equal(selects[1], 'id,edad');
+});
+
+test('Dashboard: recupera financiamiento histórico desde respuestas originales si falta la columna física', async () => {
+  const selects = [];
+  const client = { from() { return { select(columns) { selects.push(columns); return { order() { return { async range() {
+    if (columns.includes('version_mapeo')) return { data: null, error: { code: '42703', message: 'column encuesta_titulados.version_mapeo does not exist' } };
+    if (columns.includes('financiamiento_posgrado_futuro')) return { data: null, error: { code: 'PGRST204', message: "Could not find the 'financiamiento_posgrado_futuro' column of 'encuesta_titulados' in the schema cache" } };
+    return { data: [{ id: 1, respuestas_originales: { financiamiento_posgrado_futuro: 'Beca parcial' } }], error: null };
+  } }; } }; } }; } };
+  const rows = await repository.readAllRows(client, graduates.type,
+    'id,version_mapeo,financiamiento_posgrado_futuro,respuestas_originales', ['version_mapeo', 'financiamiento_posgrado_futuro']);
+  assert.equal(selects.length, 3);
+  assert.equal(p.normalizeStored(rows[0], graduates.type).financiamiento_posgrado_futuro, 'Beca parcial');
+});
+
+test('carga: conserva respuestas originales cuando el esquema antiguo no tiene columnas opcionales de compatibilidad', async () => {
+  const attempts = [];
+  const client = { from() { return {
+    select() { return { order() { return { async range() { return { data: [], error: null }; } }; } }; },
+    async upsert(rows) {
+      attempts.push(rows);
+      if ('version_mapeo' in rows[0]) return { error: { code: '42703', message: 'column encuesta_titulados.version_mapeo does not exist' }, count: null };
+      if ('financiamiento_posgrado_futuro' in rows[0]) return { error: { code: 'PGRST204', message: "Could not find the 'financiamiento_posgrado_futuro' column in the schema cache" }, count: null };
+      return { error: null, count: rows.length };
+    },
+  }; } };
+  const original = { financiamiento_posgrado_futuro: 'Beca parcial' };
+  const result = await repository.savePreparedRows(client, graduates.type, [{
+    raw_data: { respuesta: 'histórica' }, respuestas_originales: original,
+    version_mapeo: 10, financiamiento_posgrado_futuro: 'BECA PARCIAL', instrumento_origen: 'excel-importado',
+  }]);
+  assert.deepEqual(result, { inserted: 1, skipped: 0 });
+  assert.equal(attempts.length, 3);
+  assert.equal(attempts[2][0].respuestas_originales.financiamiento_posgrado_futuro, 'Beca parcial');
+  assert.equal('version_mapeo' in attempts[2][0], false);
+  assert.equal('financiamiento_posgrado_futuro' in attempts[2][0], false);
 });
 
 test('anonimato: conserva respuestas iguales sin ID en ambos instrumentos', async () => {
@@ -971,4 +1114,65 @@ test('sin ID: reimportar el mismo archivo y fila se omite; filas iguales y archi
     const next=clientMock(mock.writes[0].rows);
     assert.equal((await repository.savePreparedRows(next.client,type,[{...a,archivo_sha256:'b'.repeat(64)}])).inserted,1);
   }
+});
+
+test('I4.1/I4.2: Excel oficial concilia empleo, emprendimiento, cargos, red, antigüedad y egreso con reportes', { skip: !process.env.I310_GRADUATES_XLSX || !process.env.I312_EMPLOYERS_XLSX || !fs.existsSync(process.env.I310_GRADUATES_XLSX) || !fs.existsSync(process.env.I312_EMPLOYERS_XLSX) }, () => {
+  const g=p.inspectRows(readFirstSheet(process.env.I310_GRADUATES_XLSX),'encuesta_titulados').rows;
+  const eRows=p.inspectRows(readFirstSheet(process.env.I312_EMPLOYERS_XLSX),'encuesta_empleadores').rows;
+  const hu1=e.resumirEmpleabilidad(g,3,2026);
+  const business=hu1.emprendimientos;
+  assert.equal(g.length,184); assert.equal(eRows.length,80);
+  const originalRubros = new Set(eRows.map(row => row.rubro_sector).filter(Boolean));
+  assert.equal(originalRubros.size,15);
+  const dataRubro = eRows.find(row => /an[aá]lisis de datos/i.test(String(row.rubro_sector)));
+  assert.ok(dataRubro);
+  assert.equal(p.normalizeEmployerSector(dataRubro.rubro_sector),'ANÁLISIS DE DATOS');
+  assert.equal(hu1.cantidadEmpleos.validas,134);
+  assert.equal(business.cantidad,17);
+  assert.equal(hu1.antiguedadLaboral.validas,139);
+  assert.equal(hu1.antiguedadLaboral.distribucion.reduce((n,row)=>n+row.cantidad,0),139);
+  const preparedEmployerRoles=require('../lib/employerRoles.ts').summarizeEmployerRoles(eRows);
+  assert.equal(preparedEmployerRoles.totalEmpleadores,80);
+  assert.equal(preparedEmployerRoles.seleccionesValidas,205);
+  assert.equal(hu1.experiencia.total,180); assert.ok(Math.abs(hu1.experiencia.media-9.03)<0.01);
+  assert.equal(hu1.desempleo.total,182); assert.ok(Math.abs(hu1.desempleo.media-2.74)<0.01);
+  const report=reports.buildReport(g,eRows,{scope:'todos',corte:5},'2026-10-19T12:00:00.000Z');
+  const cleanBook=cleanExport.createCleanDatasetWorkbook(g,eRows);
+  const cleanBytes=XLSX.write(cleanBook,{type:'buffer',bookType:'xlsx'});
+  const cleanRead=XLSX.read(cleanBytes,{type:'buffer'});
+  assert.deepEqual(cleanRead.SheetNames,['Titulados_Limpios','Empleadores_Limpios','Metadatos_Limpieza','Guia_de_datos']);
+  const graduateExport=XLSX.utils.sheet_to_json(cleanRead.Sheets.Titulados_Limpios,{defval:''});
+  const employerExport=XLSX.utils.sheet_to_json(cleanRead.Sheets.Empleadores_Limpios,{defval:''});
+  assert.equal(graduateExport.length,184); assert.equal(employerExport.length,80);
+  assert.ok(Object.keys(graduateExport[0]).some(key=>key.endsWith('_codigo_original')));
+  assert.ok(Object.keys(employerExport[0]).includes('rubro_sector'));
+  assert.equal(Object.keys(employerExport[0]).includes('correo_electronico'),false);
+  assert.equal(Object.keys(employerExport[0]).includes('nombre_empresa'),false);
+  const csvRoundTrip=require('papaparse').parse(cleanExport.cleanRowsToCsv(eRows),{header:true,skipEmptyLines:true});
+  assert.equal(csvRoundTrip.data.length,80);
+  assert.equal(new Set(csvRoundTrip.data.map(row=>row['Rubro original de la organización'])).size,15);
+  const cohort=report.tablas.find(t=>t.nombre==='Egreso_Distribucion');
+  assert.equal(cohort.filas.reduce((n,row)=>n+Number(row[1]),0),hu1.egreso.estadisticas.total);
+  assert.equal(cohort.filas.every(row=>Number(row[3])===hu1.egreso.estadisticas.total),true);
+  assert.deepEqual(cohort.filas.map(row=>Number(row[0])),[...cohort.filas.map(row=>Number(row[0]))].sort((a,b)=>a-b));
+  const csv=reports.tableToCsv(cohort);
+  const parsed=XLSX.read(csv,{type:'string'});
+  const downloaded=XLSX.utils.sheet_to_json(parsed.Sheets[parsed.SheetNames[0]],{defval:''});
+  assert.equal(downloaded.length,cohort.filas.length);
+  assert.deepEqual(downloaded.map(row=>Number(row.cantidad)),cohort.filas.map(row=>Number(row[1])));
+  const workbook=require('../lib/excelExport.ts').reportToWorkbook({...report,huella:'i4-export-check'});
+  const bytes=XLSX.write(workbook,{type:'buffer',bookType:'xlsx'});
+  const reopened=XLSX.read(bytes,{type:'buffer'});
+  const sheet=reopened.Sheets[reopened.SheetNames.find(name=>name==='Egreso_Distribucion')];
+  assert.ok(sheet);
+  assert.equal(XLSX.utils.sheet_to_json(sheet,{defval:''}).length,cohort.filas.length);
+  assert.equal(report.tablas.filter(t=>t.nombre==='Metodologia').length,1);
+  const red=report.tablas.find(t=>t.nombre==='I316_Red_Egresados');
+  assert.deepEqual(Object.fromEntries(red.filas.map(row=>[String(row[0]).toLowerCase(),Number(row[1])])),{'sí':103,'no':81});
+  const cargoTable=report.tablas.find(t=>t.nombre==='Sector_Cargos');
+  assert.equal(cargoTable.filas.reduce((n,row)=>n+Number(row[1]),0),205);
+  assert.ok(cargoTable.filas.every(row=>Number(row[3])===80));
+  const businessTable=report.tablas.find(t=>t.nombre==='HU1_Negocio_Resumen');
+  assert.equal(Number(businessTable.filas[0][1]),17);
+  assert.deepEqual(businessTable.filas.slice(1).map(row=>Number(row[2])),[17,17,17,17,0]);
 });

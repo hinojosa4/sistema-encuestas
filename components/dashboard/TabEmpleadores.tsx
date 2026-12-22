@@ -4,7 +4,7 @@ import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadius
 import type { CompetencySummary, GraduateScope, MultipleSummary, RatingSummary } from '@/lib/competencies';
 import { Distribution, Indicator, percentLabel } from './AnalyticsUI';
 import { calcularDistribucionFrecuencias } from '@/lib/statistics';
-import type { Row } from '@/lib/importPipeline';
+import { normalizeEmployerSector, type Row } from '@/lib/importPipeline';
 import type { ReportProfile } from '@/lib/reportMultivariate';
 import { ReportMultivariateProfiles } from './ReportMultivariateProfiles';
 import { summarizeEmployerRoles } from '@/lib/employerRoles';
@@ -197,6 +197,7 @@ function CurricularGapSynthesis({ summary: s }: { summary: CompetencySummary }) 
 }
 
 function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
+    const [rubroView, setRubroView] = useState<'original' | 'agrupado'>('original');
     const total = rows.length;
     const cargos = summarizeEmployerRoles(rows);
     const tipoOrg = calcularDistribucionFrecuencias(rows.map(r => String(r.tipo_organizacion ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
@@ -212,7 +213,12 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
         if (idxA >= 0 && idxB >= 0) return idxA - idxB;
         return b.cantidad - a.cantidad;
     });
-    const rubroOrg = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubrosOriginales = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubrosAgrupados = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector_categoria ?? normalizeEmployerSector(r.rubro_sector) ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubroOrg = rubroView === 'original' ? rubrosOriginales : rubrosAgrupados;
+    const rubrosValidos = rows.filter(r => String(r.rubro_sector ?? '').trim()).length;
+    const rubrosAgrupadosValidos = rows.filter(r => Boolean(r.rubro_sector_categoria ?? normalizeEmployerSector(r.rubro_sector))).length;
+    const rubrosVistaValidos = rubroView === 'original' ? rubrosValidos : rubrosAgrupadosValidos;
     const contratacionHistorica = calcularDistribucionFrecuencias(rows.map(r => String(r.ha_contratado_sistemas ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
     const probabilidadFutura = calcularDistribucionFrecuencias(rows.map(r => String(r.probabilidad_incorporacion_futura ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
     const nivelDemandado = calcularDistribucionFrecuencias(rows.map(r => String(r.nivel_formacion_demandado ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
@@ -280,12 +286,13 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
             </div>
 
             <div className="grid gap-5 lg:grid-cols-2">
-                <Distribution
-                    title="Rubro o sector de actividad"
-                    description="Sectores empresariales principales que demandan profesionales en Sistemas (Tabla 14 del informe)."
-                    data={rubroOrg}
-                    tone="blue"
-                />
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><h3 className="font-semibold text-slate-900">Rubro o sector de actividad</h3><p className="mt-1 text-xs text-slate-600">{rubroView === 'original' ? 'Categorías originales del instrumento.' : 'Vista agrupada adicional; no reemplaza los rubros originales.'} Base válida: {rubrosVistaValidos} de {total}; sin clasificación: {total - rubrosVistaValidos}.</p></div>
+                        <div className="flex rounded-lg border border-slate-200 p-1 text-xs" aria-label="Vista de rubros"><button type="button" aria-pressed={rubroView === 'original'} onClick={() => setRubroView('original')} className={`rounded-md px-3 py-2 ${rubroView === 'original' ? 'bg-umss-azul text-white' : 'text-slate-700'}`}>Originales</button><button type="button" aria-pressed={rubroView === 'agrupado'} onClick={() => setRubroView('agrupado')} className={`rounded-md px-3 py-2 ${rubroView === 'agrupado' ? 'bg-umss-azul text-white' : 'text-slate-700'}`}>Agrupados</button></div>
+                    </div>
+                    <div className="mt-4"><Distribution title={rubroView === 'original' ? 'Rubros originales' : 'Rubros agrupados'} description="Frecuencia y porcentaje sobre respuestas con rubro clasificado." data={rubroOrg} denominator={rubrosVistaValidos} denominatorLabel={`${rubrosVistaValidos} organizaciones clasificadas`} tone="blue" /></div>
+                </section>
                 <Distribution
                     title="Contratación de ingenieros en los últimos 5 años"
                     description="Histórico de incorporación laboral efectiva de titulados de la carrera (Tabla 15 del informe)."

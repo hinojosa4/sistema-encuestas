@@ -126,7 +126,8 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
         table('HU1_Experiencia', 'Grupos fijos; el corte exploratorio se exporta aparte.', hu1.experienciaGrupos, ['nombre','cantidad']),
         table('HU1_Experiencia_Frecuencias', 'Frecuencias de cada valor válido de experiencia en años; los valores numéricos sin unidad se interpretan como años. Los originales y motivos de exclusión permanecen en las respuestas fuente.', hu1.experienciaFrecuencias, ['nombre','cantidad','porcentaje']),
         table('HU1_Desempleo_Frecuencias', 'Frecuencias de meses de desempleo acumulado; números sin unidad se interpretan como meses según la convención de la Actividad III. No representa el tiempo hasta el primer empleo.', hu1.desempleoDistribucion, ['nombre','cantidad','porcentaje']),
-        table('Egreso_Distribucion', 'Años explícitos válidos; no se infieren desde la experiencia laboral.', hu1.cohortes, ['nombre','cantidad','porcentaje']),
+        table('HU1_Antiguedad_Laboral', 'Intervalos ordinales declarados en el trabajo actual. No se calculan medias a partir de puntos medios.', hu1.antiguedadLaboral.distribucion.map(row => ({ ...row, base_valida: hu1.antiguedadLaboral.validas, base_total: hu1.antiguedadLaboral.total, sin_respuesta: hu1.antiguedadLaboral.sinRespuesta })), ['nombre','cantidad','porcentaje','base_valida','base_total','sin_respuesta']),
+        table('Egreso_Distribucion', 'Años explícitos válidos; no se infieren desde la experiencia laboral. Base total de esta variable incluida en cada cohorte; orden cronológico.', [...hu1.cohortes].sort((a,b)=>Number(a.nombre)-Number(b.nombre)).map(row => ({ ...row, total_respuestas_validas: hu1.egreso.estadisticas.total })), ['nombre','cantidad','porcentaje','total_respuestas_validas']),
         table('Egreso_Ocupacion', 'Ocupación actual por cohorte entre quienes respondieron. No es seguimiento longitudinal.', hu1.ocupacionPorCohorte, ['anio','respuestas','ocupados','base','excluidos','porcentaje']),
         table('Egreso_Estadisticos', 'Diferencias entre años calendario; no antigüedad exacta desde una fecha de titulación.', [{
             anio_referencia: hu1.egreso.anioReferencia, base: hu1.egreso.estadisticas.total, excluidos: hu1.egreso.excluidos,
@@ -214,11 +215,11 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
         { indicador: 'Esperadas menores de 5', valor: c.celdasMenor5 }, { indicador: 'Mínima esperada', valor: c.minimaEsperada },
         ...Object.entries(hu3.exclusiones).map(([k,v])=>({ indicador: `Exclusión: ${k}`, valor: v })),
     ]));
-    for (const [key, name] of [['estadisticas','HU4_Estadisticos'],['categorias','HU4_Categorias'],['selecciones','HU4_Mejoras'],['temas','HU4_Demanda'],['metodologia','HU4_Metodologia']] as const) {
+    for (const [key, name] of [['estadisticas','HU4_Estadisticos'],['categorias','HU4_Categorias'],['selecciones','HU4_Mejoras'],['temas','HU4_Demanda']] as const) {
         tables.push(table(name, 'HU4 conserva escalas nativas y población seleccionada; consultar metodología.', exported[key], ['Sin filas disponibles']));
     }
     tables.push(table('Procedencia', 'Procedencia registrada por respuesta. No prueba una auditoría independiente del archivo.', [...sources(rawGraduates,'titulados'), ...sources(rawEmployers,'empleadores')], ['tipo','archivo','respuestas']));
-    tables.push(table('Metodologia', 'Parámetros, bases y limitaciones de esta generación.', [
+    tables.push(table('Metodologia', 'Parámetros, bases y limitaciones de esta generación, incluidas reglas de competencias y clasificación temática.', [
         { indicador: 'Versión del reporte', valor: REPORT_VERSION }, { indicador: 'Generado (UTC)', valor: generatedAt },
         { indicador: 'Titulados leídos', valor: g.length }, { indicador: 'Empleadores leídos', valor: e.length },
         { indicador: 'Corte de experiencia (años)', valor: params.corte }, { indicador: 'Población HU4', valor: params.scope },
@@ -228,6 +229,7 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
         { indicador: 'Respuestas sin año de egreso válido', valor: hu1.egreso.excluidos },
         { indicador: 'Datos no recogidos por el instrumento original', valor: 'Nivel deseado, financiamiento futuro y suficiencia por competencia.' },
         { indicador: 'Concurrencia', valor: 'Lectura paginada de dos tablas; no es una instantánea transaccional. Evitar cambios durante la generación.' },
+        ...exported.metodologia,
     ]));
     for (const [rows, field, name] of [
         [g,'edad','Perfil_Edad'], [g,'genero','Perfil_Genero'],

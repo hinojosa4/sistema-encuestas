@@ -52,9 +52,10 @@ export function ReportDownloadCards({
                     </select>
                 </label>
             </div>
-            <button disabled={disabled || !current} type="button" onClick={() => onExport('csv')} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-400 px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:text-sm">
+            <button disabled={disabled || !current || current.filas.length === 0} type="button" onClick={() => onExport('csv')} className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-slate-400 px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:text-sm">
                 <Download className="h-4 w-4 text-slate-600" /> Descargar tabla (CSV)
             </button>
+            {current?.filas.length === 0 && <p className="mt-2 text-xs text-slate-600">La tabla seleccionada no tiene respuestas válidas para descargar.</p>}
         </article>
     </div>;
 }

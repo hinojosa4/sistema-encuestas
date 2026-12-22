@@ -3,6 +3,7 @@ import { normalizarPlazo, normalizarSector, normalizarSituacion, type Row } from
 import { normalizarTexto } from './dataMappers';
 
 export const employmentCountCategories = ['1 empleo', '2 empleos', '3 empleos', 'Más de 3 empleos'] as const;
+export const tenureCategories = ['Menos de 1 año', 'Entre 1 a 2 años', 'Entre 2 a 5 años', 'Entre 5 a 8 años', 'Entre 8 a 11 años', 'Entre 11 a 15 años', 'Entre 15 a 20 años', 'Entre 20 a 25 años', 'Más de 25 años'] as const;
 const businessQuestionDefinitions = [
     { key: 'origen', field: 'origen_emprendimiento', order: ['Idea conjunta con compañeros', 'Idea propia', 'Otro', 'StartUp', 'Spin-off'] },
     { key: 'entregable', field: 'tipo_entregable_negocio', order: ['Producto', 'Servicio', 'Ambos'] },
@@ -64,6 +65,17 @@ export function resumirEmpleabilidad(rows: Row[], limiteExperiencia = 3, anioRef
     const unemploymentZero = unemployment.filter(v => v === 0).length;
     const unemploymentUnderThree = unemployment.filter(v => v < 3).length;
     const unemploymentSum = unemployment.reduce((sum, value) => sum + value, 0);
+    const tenureByNormalized = new Map(tenureCategories.map(category => [normalizarTexto(category), category]));
+    const tenureValues = rows.map(row => {
+        const raw = (row.respuestas_originales as Row | undefined)?.antiguedad_trabajo_actual ?? row.antiguedad_trabajo_actual;
+        return tenureByNormalized.get(normalizarTexto(raw)) ?? null;
+    });
+    const tenureValid = tenureValues.filter((value): value is typeof tenureCategories[number] => value !== null);
+    const tenureDistribution = tenureCategories.map(nombre => ({
+        nombre,
+        cantidad: tenureValid.filter(value => value === nombre).length,
+        porcentaje: tenureValid.length ? Number((tenureValid.filter(value => value === nombre).length / tenureValid.length * 100).toFixed(2)) : 0,
+    })).filter(item => item.cantidad > 0);
     const employmentCountValues = rows.map(row => normalizeEmploymentCount(row.cantidad_empleos_desempenados));
     const employmentCountValid = employmentCountValues.filter((value): value is string => value !== null);
     const employmentCountDistribution = employmentCountCategories.map(nombre => {
@@ -162,6 +174,7 @@ export function resumirEmpleabilidad(rows: Row[], limiteExperiencia = 3, anioRef
         desempleoSuma: Number(unemploymentSum.toFixed(2)),
         desempleoCero: { cantidad: unemploymentZero, porcentaje: pct2(unemploymentZero, unemployment.length) },
         desempleoMenosTres: { cantidad: unemploymentUnderThree, porcentaje: pct2(unemploymentUnderThree, unemployment.length) },
+        antiguedadLaboral: { total: rows.length, validas: tenureValid.length, sinRespuesta: rows.length - tenureValid.length, distribucion: tenureDistribution },
         cantidadEmpleos: {
             total: rows.length,
             validas: employmentCountValid.length,

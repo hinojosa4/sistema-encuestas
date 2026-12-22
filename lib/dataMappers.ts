@@ -13,11 +13,22 @@ export function normalizarTexto(value: unknown): string {
 export function codigoOrdinal(value: unknown, escala: Escala = 'acuerdo'): number | null {
     const opciones: Record<Escala, string[]> = {
         acuerdo: ['totalmente en desacuerdo', 'en desacuerdo', 'de acuerdo', 'totalmente de acuerdo'],
+        // La escala observada en el Excel oficial de empleadores tiene tres
+        // categorías de acuerdo y conserva «No sabe» fuera de la escala.
         empleador: ['totalmente desacuerdo', 'parcialmente de acuerdo', 'totalmente de acuerdo'],
         satisfaccion: ['insatisfecho', 'algo satisfecho', 'satisfecho'],
         importancia: ['no es importante', 'poco importante', 'importante', 'muy importante'],
     };
-    const index = opciones[escala].indexOf(normalizarTexto(value));
+    if (typeof value === 'number' && Number.isInteger(value)) {
+        return value >= 1 && value <= opciones[escala].length ? value : null;
+    }
+    if (typeof value === 'string' && /^\s*[1-4]\s*$/.test(value)) {
+        const code = Number(value.trim());
+        return code <= opciones[escala].length ? code : null;
+    }
+    const normalized = normalizarTexto(value);
+    if (escala === 'empleador' && ['totalmente en desacuerdo', 'totalmente desacuerdo'].includes(normalized)) return 1;
+    const index = opciones[escala].indexOf(normalized);
     return index < 0 ? null : index + 1;
 }
 
@@ -28,11 +39,6 @@ export function parseLikertValue(val: unknown, escala: Escala = 'acuerdo'): numb
     if (codigo !== null) {
         const niveles = escala === 'empleador' || escala === 'satisfaccion' ? 3 : 4;
         return Number((1 + (codigo - 1) * 4 / (niveles - 1)).toFixed(4));
-    }
-    if (typeof val === 'number') return Number.isFinite(val) && val >= 1 && val <= 5 ? val : null;
-    if (typeof val === 'string' && /^\s*[1-5](?:\.\d+)?\s*$/.test(val)) {
-        const numero = Number(val);
-        return numero <= 5 ? numero : null;
     }
     return null;
 }

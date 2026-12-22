@@ -15,6 +15,7 @@ const { dataDictionary, variableCoverage } = require('../lib/dataDictionary.ts')
 const { buildReport, tableToCsv } = require('../lib/reports.ts');
 const { reportToWorkbook, uniqueSheetName } = require('../lib/excelExport.ts');
 const { academicReportToPdf } = require('../lib/academicPdf.ts');
+const { dashboardAnalysisColumns } = require('../lib/dashboardSurveyDto.ts');
 const near = (a, b, tolerance = 1e-9) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≠ ${b}`);
 const read = file => { const b = X.readFile(file); return X.utils.sheet_to_json(b.Sheets[b.SheetNames[0]], { defval: '' }); };
 
@@ -57,6 +58,20 @@ test('diccionario y bases: encabezados exactos, rutas, No sabe y No aplica separ
   const confirmed=pipeline.prepareRow({tiempo_desempleado:'2',anios_vida_profesional:'10'},'encuesta_titulados','anios');
   assert.equal(pipeline.normalizeStored({...confirmed,version_mapeo:2},'encuesta_titulados').tiempo_desempleado_meses,2);
 });
+test('I4.9: la consulta analítica selecciona columnas mínimas y omite fila original/contactos', () => {
+  const graduates = dashboardAnalysisColumns('encuesta_titulados').split(',');
+  const employers = dashboardAnalysisColumns('encuesta_empleadores').split(',');
+  for (const columns of [graduates, employers]) {
+    assert.ok(columns.includes('id'));
+    assert.ok(columns.includes('respuestas_originales'));
+    assert.equal(columns.includes('raw_data'), false);
+    assert.equal(columns.includes('respuesta_origen_id'), false);
+  }
+  assert.equal(graduates.includes('email_contacto'), false);
+  assert.equal(graduates.includes('telefono_contacto'), false);
+  assert.equal(employers.includes('correo_electronico'), false);
+  assert.equal(employers.includes('nombre_empresa'), false);
+});
 test('Excel: colisiones reales de Metodologia y nombres largos, inválidos, duplicados y vacíos', () => {
   const used=new Set(); const names=['Metodologia','metodologia','a'.repeat(50),'a'.repeat(50),'[]:*?/\\',"'"].map(n=>uniqueSheetName(n,used));
   assert.equal(new Set(names.map(n=>n.toLowerCase())).size,names.length); assert.ok(names.every(n=>n.length<=31&&!/[\\/?:*\[\]]/.test(n)));
@@ -73,7 +88,7 @@ test('fuentes reales: controles, cruces A–D, agregados privados y PDF/Excel de
   const g=pipeline.inspectRows(read(graduatesSource),'encuesta_titulados').rows;
   const inspection=pipeline.inspectRows(read(employersSource),'encuesta_empleadores');
   const e=inspection.rows;
-  assert.equal(g.length,184); assert.equal(e.length,80); assert.equal(inspection.recognizedFields,31); assert.equal(inspection.exactDuplicates,0);
+  assert.equal(g.length,184); assert.equal(e.length,80); assert.equal(inspection.recognizedFields,30); assert.equal(inspection.exactDuplicates,0);
   const crosses=buildCrossAnalyses(g,e); const find=id=>crosses.find(c=>c.id===id).chi;
   // Crosses A–D use official originals. Reference counts/matrices were
   // independently tabulated from the raw response fields (not from this module).
@@ -170,9 +185,18 @@ test('SQL: respaldo atómico 53→80, reimportación, rollback, concurrencia, pe
     const remapped=payload.map(r=>({...r,version_mapeo:4})); await replace((await before()).version,remapped);
     const persisted=(await db.query("SELECT clasificacion_areas,clasificacion_herramientas FROM public.encuesta_empleadores WHERE respuesta_hash=$1",['0'.repeat(64)])).rows[0];
     assert.deepEqual(persisted.clasificacion_areas.etiquetas,['ia']); assert.deepEqual(persisted.clasificacion_herramientas.etiquetas,['custom_frameworks_emergentes']);
+    const currentId=(await db.query("SELECT id FROM public.encuesta_empleadores WHERE respuesta_hash=$1",['0'.repeat(64)])).rows[0].id;
+    const restored=(await db.query("SELECT public.restaurar_tema_automatico_empleador($1,'herramientas_tecnologicas_demandadas','Original M','Se verificó que correspondía al clasificador automático') r",[currentId])).rows[0].r;
+    assert.equal(restored.restaurada_clasificacion_automatica,true);
+    const afterRestore=(await db.query("SELECT clasificacion_herramientas,herramientas_tecnologicas_demandadas FROM public.encuesta_empleadores WHERE id=$1",[currentId])).rows[0];
+    assert.equal(afterRestore.clasificacion_herramientas,null); assert.equal(afterRestore.herramientas_tecnologicas_demandadas,'Original M');
+    await assert.rejects(db.query("SELECT public.restaurar_tema_automatico_empleador($1,'herramientas_tecnologicas_demandadas','Original M','Segunda restauración')",[currentId]),e=>e.code==='22023');
+    await db.query("SELECT set_config('request.jwt.claim.sub','',false)");
+    await assert.rejects(db.query("SELECT public.restaurar_tema_automatico_empleador($1,'herramientas_tecnologicas_demandadas','Original M','No autorizado')",[currentId]),e=>e.code==='42501');
+    await db.query("SELECT set_config('request.jwt.claim.sub',$1,false)",[admin]);
     await assert.rejects(db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','incorrecto',ARRAY['ia'],'Nota',false,NULL)",[id]),e=>e.code==='40001');
     await assert.rejects(db.query("SELECT public.revisar_temas_empleador($1,'herramientas_tecnologicas_demandadas','Original M',ARRAY[]::text[],'Nota',true,NULL)",[id]),e=>e.code==='22023');
-    assert.equal((await db.query('SELECT * FROM public.revisiones_temas_empleadores')).rows.length,2);
+    assert.equal((await db.query('SELECT * FROM public.revisiones_temas_empleadores')).rows.length,3);
     await db.query("SELECT set_config('request.jwt.claim.sub','',false)"); await db.exec('SET ROLE authenticated');
     await assert.rejects(before(),e=>e.code==='42501'); await assert.rejects(replace('x'),e=>e.code==='42501');
     await assert.rejects(db.query("SELECT public.agregar_categoria_tema_empleador('areas_emergentes_importantes','custom_no_autorizada','No autorizada')"),e=>e.code==='42501');

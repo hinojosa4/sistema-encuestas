@@ -40,6 +40,12 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
         <Distribution title="Desempleo acumulado declarado" description={`Meses totales sin empleo a lo largo de la vida profesional. Los números sin unidad se interpretan como meses; base válida ${s.desempleo.total}, excluidas ${s.desempleoExcluidos}. No es el plazo hasta el primer empleo, que se muestra por separado.`} data={s.desempleoDistribucion} tone="teal" />
         <Distribution title="Frecuencias exactas de experiencia profesional" description={`Respuestas válidas por años declarados. Los valores numéricos sin unidad se interpretan como años; base válida ${s.experiencia.total}, excluidas ${s.experienciaExcluidos}.`} data={s.experienciaFrecuencias} />
 
+        <details className="rounded-2xl border border-slate-200 bg-white p-5">
+            <summary className="cursor-pointer font-semibold text-slate-900">Antigüedad en el trabajo actual</summary>
+            <p className="mt-2 text-sm text-slate-600">Intervalos declarados por quienes trabajan actualmente. Base válida: {s.antiguedadLaboral.validas} de {s.antiguedadLaboral.total}; {s.antiguedadLaboral.sinRespuesta} sin categoría reconocida. No se calcula una media porque los intervalos no representan duraciones exactas.</p>
+            <div className="mt-4"><Distribution title="Distribución de antigüedad laboral" description="Frecuencias y porcentajes sobre respuestas válidas; ordenados por intervalo declarado." data={s.antiguedadLaboral.distribucion} tone="teal" /></div>
+        </details>
+
         <section className="space-y-4" aria-labelledby="employment-count-title">
             <header>
                 <h3 id="employment-count-title" className="text-xl font-bold text-slate-900">Cantidad de empleos desde la titulación</h3>

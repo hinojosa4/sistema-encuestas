@@ -2,9 +2,11 @@ export type PoblacionEncuesta = 'encuesta_titulados' | 'encuesta_empleadores';
 export type OrigenLevantamiento = 'excel_importado' | 'formulario_web';
 export type EstadoLevantamiento = 'borrador' | 'activo' | 'cerrado' | 'archivado';
 export type TipoPregunta = 'texto' | 'numero' | 'opcion' | 'opciones';
+export type EstadoDatoEncuesta = 'no_recopilada_en_version' | 'no_aplica' | 'sin_respuesta' | 'respuesta_valida';
+export type DatoEncuesta<T = unknown> = { estado: EstadoDatoEncuesta; valor?: T; versionInstrumento?: string };
 
 export type ReglaVisibilidad = { campo: string; es: string | number | boolean };
-export type OpcionInstrumento = { valor: string; etiqueta: string; codigoOrdinal?: number };
+export type OpcionInstrumento = { valor: string; etiqueta: string; codigoOrdinal?: number; codigo?: string; excluyente?: boolean };
 export type PreguntaInstrumento = {
     campo: string;
     etiqueta: string;
@@ -16,6 +18,9 @@ export type PreguntaInstrumento = {
     visibleCuando?: ReglaVisibilidad;
     unidad?: string;
     maxCaracteres?: number;
+    validacion?: { entero?: boolean; minimo?: number; unidad?: string };
+    origen?: 'original_docente' | 'ampliacion_c4';
+    aprobacionAcademica?: 'verificada' | 'pendiente';
 };
 export type DefinicionInstrumento = {
     poblacion: PoblacionEncuesta;

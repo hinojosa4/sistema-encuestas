@@ -84,6 +84,8 @@ ALTER TABLE public.encuesta_titulados
     ADD COLUMN IF NOT EXISTS source_kind TEXT CHECK (source_kind IS NULL OR source_kind IN ('excel_importado','formulario_web')),
     ADD COLUMN IF NOT EXISTS instrumento_version_id UUID REFERENCES public.instrumentos_encuesta_versiones(id) ON DELETE RESTRICT,
     ADD COLUMN IF NOT EXISTS envio_id UUID,
+    ADD COLUMN IF NOT EXISTS nivel_posgrado_deseado TEXT,
+    ADD COLUMN IF NOT EXISTS interes_credito_educativo TEXT,
     ADD COLUMN IF NOT EXISTS estado_procedencia TEXT NOT NULL DEFAULT 'pendiente_revision' CHECK (estado_procedencia IN ('pendiente_revision','verificada')),
     ADD COLUMN IF NOT EXISTS estado_validacion TEXT NOT NULL DEFAULT 'pendiente_revision' CHECK (estado_validacion IN ('pendiente_revision','validada'));
 ALTER TABLE public.encuesta_empleadores
@@ -284,20 +286,27 @@ BEGIN
         IF route_field IS NOT NULL AND pg_catalog.translate(pg_catalog.lower(pg_catalog.btrim(route_actual)), 'áéíóúüñ', 'aeiouun')
             IS DISTINCT FROM pg_catalog.translate(pg_catalog.lower(pg_catalog.btrim(route_expected)), 'áéíóúüñ', 'aeiouun') THEN
             IF answer_value IS NOT NULL AND answer_value <> 'null'::jsonb AND answer_value <> '""'::jsonb THEN RAISE EXCEPTION 'Respuesta fuera de la ruta del cuestionario.' USING ERRCODE='22023'; END IF;
+            quality := quality || jsonb_build_object(field_name,jsonb_build_object('estado',CASE WHEN route_actual IS NULL THEN 'ruta_desconocida' ELSE 'no_aplica' END));
             CONTINUE;
         END IF;
         IF COALESCE((question->>'obligatoria')::boolean,false) AND (answer_value IS NULL OR answer_value='null'::jsonb OR answer_value='""'::jsonb) THEN
             RAISE EXCEPTION 'Falta un campo obligatorio.' USING ERRCODE='22023';
         END IF;
-        IF answer_value IS NULL OR answer_value='null'::jsonb OR answer_value='""'::jsonb THEN CONTINUE; END IF;
+        IF answer_value IS NULL OR answer_value='null'::jsonb OR answer_value='""'::jsonb THEN
+            quality := quality || jsonb_build_object(field_name,jsonb_build_object('estado','sin_respuesta'));
+            CONTINUE;
+        END IF;
         IF question_type='numero' THEN
             IF jsonb_typeof(answer_value) <> 'number' OR (answer_value::text)::numeric < 0 THEN RAISE EXCEPTION 'Tipo numérico inválido.' USING ERRCODE='22023'; END IF;
             stored_value := answer_value;
         ELSIF question_type='opciones' THEN
             IF jsonb_typeof(answer_value) <> 'array' THEN RAISE EXCEPTION 'Selección múltiple inválida.' USING ERRCODE='22023'; END IF;
+            IF EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(question->'opciones','[]'::jsonb)) option_def WHERE option_def->>'excluyente'='true' AND answer_value ? (option_def->>'valor')) AND jsonb_array_length(answer_value) > 1 THEN
+                RAISE EXCEPTION 'La opción indicada es excluyente.' USING ERRCODE='22023';
+            END IF;
             FOR option_row IN SELECT item FROM jsonb_array_elements(answer_value) AS selected_options(item) LOOP
                 IF jsonb_typeof(option_row) <> 'string' OR (jsonb_array_length(COALESCE(question->'opciones','[]'::jsonb)) > 0 AND NOT EXISTS (
-                    SELECT 1 FROM jsonb_array_elements(question->'opciones') o WHERE o->>'valor'=option_row#>>'{}')) THEN
+                    SELECT 1 FROM jsonb_array_elements(question->'opciones') o WHERE o->>'valor'=option_row#>>'{}' OR (o->>'codigo'='OTRO' AND option_row#>>'{}' LIKE 'OTRO::%' AND length(btrim(substr(option_row#>>'{}',7))) > 0))) THEN
                     RAISE EXCEPTION 'Selección fuera del instrumento.' USING ERRCODE='22023';
                 END IF;
             END LOOP;
@@ -306,7 +315,7 @@ BEGIN
         ELSE
             IF jsonb_typeof(answer_value) <> 'string' OR length(answer_value#>>'{}') > 2000 THEN RAISE EXCEPTION 'Texto inválido o demasiado largo.' USING ERRCODE='22023'; END IF;
             IF question_type='opcion' AND jsonb_array_length(COALESCE(question->'opciones','[]'::jsonb)) > 0 AND NOT EXISTS (
-                SELECT 1 FROM jsonb_array_elements(question->'opciones') o WHERE o->>'valor'=answer_value#>>'{}') THEN
+                SELECT 1 FROM jsonb_array_elements(question->'opciones') o WHERE o->>'valor'=answer_value#>>'{}' OR (o->>'codigo'='OTRO' AND answer_value#>>'{}' LIKE 'OTRO::%' AND length(btrim(substr(answer_value#>>'{}',7))) > 0)) THEN
                 RAISE EXCEPTION 'Opción fuera del instrumento.' USING ERRCODE='22023';
             END IF;
             stored_value := answer_value;
@@ -324,7 +333,7 @@ BEGIN
             END IF;
         END IF;
         stored_answers := stored_answers || jsonb_build_object(field_name,stored_value);
-        quality := quality || jsonb_build_object(field_name,jsonb_build_object('estado','respondida'));
+        quality := quality || jsonb_build_object(field_name,jsonb_build_object('estado','respuesta_valida'));
     END LOOP;
 
     INSERT INTO public.envios_encuesta(levantamiento_id,submission_id,poblacion,source_kind)

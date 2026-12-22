@@ -76,6 +76,10 @@ export function TabReports({
 
     async function exportFile(format: 'xlsx' | 'csv' | 'pdf') {
         if (!report || exporting) return;
+        if (format === 'csv' && current && current.filas.length === 0) {
+            setExportError('La tabla seleccionada no tiene respuestas válidas para descargar.');
+            return;
+        }
         setExportError(''); setExporting(true);
         try {
             const name = `Resultados_Estadisticos_UMSS_${report.generadoUTC.slice(0, 10)}_${report.huella.slice(0, 12)}`;

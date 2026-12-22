@@ -48,8 +48,9 @@ export function buildAcademicReport(r: AnalysisReport) {
     const employmentCount = academicRows(r,'HU1_Cantidad_Empleos')[0] ?? {};
     const entrepreneurship = academicRows(r,'HU1_Negocio_Resumen');
     const graduation = academicRows(r,'Egreso_Estadisticos')[0];
+    const graduationDistribution = academicRows(r,'Egreso_Distribucion');
     const graduationCohorts = academicRows(r,'Egreso_Ocupacion');
-    const methodology = academicRows(r,'HU4_Metodologia');
+    const methodology = academicRows(r,'Metodologia');
     const cohort = r.parametros.scope==='experiencia'?'titulados con experiencia laboral declarada':'todos los titulados, como contexto general';
     const table = (titulo: string,columnas: string[],filas: ReportCell[][],nota: string,anchos?: number[]): AcademicBlock => ({tipo:'tabla',titulo,columnas,filas,nota,anchos});
     const number2 = (v: unknown) => value(v) === null ? 'No disponible' : Number(v).toLocaleString('es-BO',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -93,6 +94,8 @@ export function buildAcademicReport(r: AnalysisReport) {
             ],'Valores originales conservados; vacíos e ininterpretables se excluyen y se informan por separado.'),
             barChart('Figura 3b Frecuencias de experiencia profesional','HU1_Experiencia_Frecuencias',`Base: ${formatAcademicNumber(experienceStats.total,0)} respuestas válidas; valores numéricos sin unidad se interpretan como años.`),
             frequencyTable('Tabla 3b Frecuencias exactas de experiencia','HU1_Experiencia_Frecuencias','Base: respuestas válidas en años; valores numéricos sin unidad se interpretan como años.'),
+            frequencyTable('Tabla 3f Antigüedad en el trabajo actual','HU1_Antiguedad_Laboral','Intervalos declarados por quienes trabajan actualmente. Frecuencias y porcentajes sobre respuestas válidas; no se estima una media con puntos medios.'),
+            ...(graduationDistribution.length ? [table('Tabla 3g Distribución por cohorte de egreso',['Año de egreso','Respuestas','Porcentaje','Base válida'],graduationDistribution.map(row=>[cellNumber(row.nombre),cellNumber(row.cantidad),pct(row.porcentaje),cellNumber(row.total_respuestas_validas)]),'Años explícitos válidos ordenados cronológicamente. No se infiere el año desde experiencia profesional.',[.25,.2,.25,.3])] : []),
             frequencyTable('Tabla 3 Situación laboral','HU1_Ocupacion','Ocupación actual incluye trabajo en organización o emprendimiento. No es una tasa de inserción longitudinal.'),
             sub('Cantidad de empleos desde la titulación'),
             text(`Se registran ${formatAcademicNumber(employmentCount.respuestas_validas,0)} respuestas válidas de ${formatAcademicNumber(employmentCount.base_total,0)}; ${formatAcademicNumber(employmentCount.sin_respuesta,0)} sin respuesta. ${String(employmentCount.interpretacion ?? 'No hay interpretación disponible.')}`),

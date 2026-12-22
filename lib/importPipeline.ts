@@ -7,9 +7,9 @@ export type Row = Record<string, unknown>;
 export type UnitPolicy = 'sin_definir' | 'meses' | 'anios';
 export type Quality = { estado: string; detalle?: string };
 export type PreparedRow = Row & { raw_data: Row; respuestas_originales: Row; calidad_datos: Record<string, Quality> };
-export type Issue = { fila: number; campo: string; mensaje: string };
+export type Issue = { fila: number; campo: string; tipo: 'advertencia'; mensaje: string; recomendacion: string };
 export const MAX_ROWS = 10000;
-export const MAPPING_VERSION = 9;
+export const MAPPING_VERSION = 10;
 
 export const employerScales = [
     'confianza_carrera_formadora', 'consistencia_titulo_competencias', 'consulta_regular_opinion',
@@ -84,8 +84,10 @@ export function normalizeEmployerSize(value: unknown): string | null {
 export function normalizeEmployerSector(value: unknown): string | null {
     const normalized = normalizarTexto(value);
     if (!normalized) return null;
+    if (/analisis de datos|inteligencia de negocios|business intelligence/.test(normalized)) return 'ANÁLISIS DE DATOS';
+    if (normalized === 'otros' || normalized === 'otro') return 'OTROS';
     if (/telecom|internet|telefon/.test(normalized)) return 'TELECOMUNICACIONES';
-    if (/software|tecnolog|sistemas|informat|comput|digital/.test(normalized)) return 'TECNOLOGÍA';
+    if (/software|tecnolog|sistemas|informat|comput|digital|startup|start up|emprendimiento/.test(normalized)) return 'TECNOLOGÍA';
     if (/banc|financ|seguro|cooperativ/.test(normalized)) return 'FINANZAS Y SEGUROS';
     if (/public|gobierno|municip|estatal/.test(normalized)) return 'SECTOR PÚBLICO';
     if (/educ|univers|coleg/.test(normalized)) return 'EDUCACIÓN';
@@ -93,16 +95,46 @@ export function normalizeEmployerSector(value: unknown): string | null {
     if (/comerc|venta|retail|distrib/.test(normalized)) return 'COMERCIO';
     if (/industr|manufact|fabrica|produccion/.test(normalized)) return 'INDUSTRIA';
     if (/ong|fundacion|asociacion|sin fines/.test(normalized)) return 'ORGANIZACIÓN SOCIAL';
-    return 'OTROS';
+    return null;
 }
 
 export function normalizeEmployerField(field: string, value: unknown): unknown {
     if (empty(value)) return null;
     if (field === 'tamano_organizacion') return normalizeEmployerSize(value);
-    if (field === 'rubro_sector') return normalizeEmployerSector(value);
+    // Keep the source category in the canonical field. Grouping is a separate
+    // derived value so the original 15 employer rubros remain recoverable.
+    if (field === 'rubro_sector') return cleanString(value).toLocaleUpperCase('es-BO');
     if (employerCategoricalFields.has(field)) return cleanString(value).toLocaleUpperCase('es-BO');
     return typeof value === 'string' ? cleanString(value) : value;
 }
+
+export const isPersonalHeader = (header: string) => {
+    const normalized = normalizarTexto(header);
+    // Match contact-field names, not any question that happens to mention an
+    // institution's "Dirección" (e.g. the original postgraduate opinion item).
+    return /^(?:correo(?: electronico)?|email(?: address)?|e mail|telefono(?: celular| de contacto)?|celular|linkedin(?: url| perfil)?|perfil de linkedin|direccion(?: de contacto)?|domicilio)(?: |$)/.test(normalized) ||
+        /^(?:puntos|comentarios)\s*:/.test(header.trim().toLocaleLowerCase('es-BO')) ||
+        /^(nombre de la empresa(?: u organizacion)?|nombre empresa|empresa trabajo actual)(?:\b|$)/.test(normalized) ||
+        /^(id|nombre|nombres|apellido|apellidos|marca temporal|hora de inicio|hora de finalizacion|rownum)$/.test(normalized) ||
+        /^(puntos|comentarios|total de puntos)( |$)/.test(normalized);
+};
+
+export function minimizeOriginalRow(raw: Row): Row {
+    return Object.fromEntries(Object.entries(raw).filter(([header]) => !isPersonalHeader(header)).map(([header, value]) => [header, minimizePersonalValue(value)]));
+}
+
+export function minimizePersonalValue(value: unknown): unknown {
+    if (typeof value !== 'string') return value;
+    return value
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[contacto omitido]')
+        .replace(/https?:\/\/\S*(?:linkedin|lnkd)\S*/gi, '[perfil omitido]')
+        .replace(/(?<!\d)(?:\+?\d[\d\s().-]{7,}\d)(?!\d)/g, '[teléfono omitido]');
+}
+
+const directPrivateFields = new Set([
+    'email_contacto', 'telefono_contacto', 'linkedin_url', 'correo_electronico',
+    'correo_microsoft', 'nombre_microsoft', 'marca_temporal_original', 'empresa_trabajo_actual', 'nombre_empresa',
+]);
 
 export function parseDuration(value: unknown, kind: 'experiencia' | 'desempleo', policy: UnitPolicy = 'meses') {
     // Keep the legacy parameter for API compatibility; unitless values now
@@ -224,7 +256,8 @@ export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'meses
         quality[field] = { estado: empty(original) ? 'sin_respuesta' : 'respondida' };
         if (field in scales) {
             row[field] = parseLikertValue(original, scales[field]);
-            ordinals[field] = codigoOrdinal(original, scales[field]);
+            const code = codigoOrdinal(original, scales[field]);
+            ordinals[field] = code;
             quality[field] = { estado: empty(original) ? 'sin_respuesta' : normalizarTexto(original) === 'no sabe' ? 'no_sabe' : row[field] === null ? 'invalida' : 'respondida' };
         }
         if (multiFields.includes(field)) {
@@ -307,14 +340,26 @@ export function prepareRow(raw: Row, type: SurveyType, unit: UnitPolicy = 'meses
         const temporal = Object.entries(raw).find(([h]) => normalizarTexto(h) === 'marca temporal');
         row.marca_temporal_original = temporal ? String(temporal[1]) : null;
     }
-    return { ...row, raw_data: raw, respuestas_originales: originals, codigos_ordinales: ordinals,
+    if (type === 'encuesta_empleadores') {
+        if (!empty(row.rubro_sector)) {
+            if (normalizeEmployerSector(row.rubro_sector) === null) quality.rubro_sector = { estado: 'invalida', detalle: 'Rubro original conservado, pero no hay una categoría agrupada verificable.' };
+        }
+        if (!empty(originals.tamano_organizacion) && row.tamano_organizacion === 'NO CLASIFICABLE') quality.tamano_organizacion = { estado: 'invalida', detalle: 'Tamaño de organización no reconocido; se conserva la respuesta original.' };
+    }
+    for (const field of directPrivateFields) {
+        delete row[field];
+        delete originals[field];
+        delete quality[field];
+    }
+    for (const [field, value] of Object.entries(row)) if (typeof value === 'string') row[field] = minimizePersonalValue(value);
+    return { ...row, raw_data: minimizeOriginalRow(raw), respuestas_originales: minimizeOriginalRow(originals), codigos_ordinales: ordinals,
         selecciones_multiples: selections, calidad_datos: quality, version_mapeo: MAPPING_VERSION };
 }
 
 export function inspectHeaders(headers: string[], type: SurveyType) {
     const detected = new Set(headers.map(h => mappedField(h, type)).filter(Boolean));
     const expected = Object.keys(type === 'encuesta_titulados' ? graduateFieldLabels : employerFieldLabels)
-        .filter(field => field !== 'financiamiento_posgrado_futuro' && field !== 'participacion_plan_estrategico');
+        .filter(field => !['financiamiento_posgrado_futuro', 'participacion_plan_estrategico', 'email_contacto', 'telefono_contacto', 'linkedin_url', 'correo_electronico'].includes(field));
     const missing = expected.filter(field => !detected.has(field));
     const errors = missing.length ? [`El archivo está incompleto para la encuesta seleccionada. Faltan ${missing.length} columnas: ${missing.slice(0, 6).map(fieldLabel).join(', ')}${missing.length > 6 ? ' y otras más' : ''}. Usa la exportación completa del docente o comprueba el tipo de encuesta seleccionado.`] : [];
     const unknownHeaders = headers.filter(h => !isAuxiliary(h) && !/^(nombre|correo electronico|hora de|ano de egreso|anio de egreso|anio egreso)/.test(normalizarTexto(h)) && !mappedField(h, type));
@@ -327,9 +372,9 @@ export function inspectHeaders(headers: string[], type: SurveyType) {
     return { errors, missing, unknownHeaders, expected: expected.length, recognized: expected.filter(f => detected.has(f)).length };
 }
 
-export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'meses') {
+export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'meses', sourceHeaders?: string[]) {
     if (rows.length > MAX_ROWS) throw new UserFacingError(`Este archivo tiene demasiadas respuestas. Usa archivos con hasta ${MAX_ROWS} respuestas.`);
-    const headerReview = inspectHeaders(Object.keys(rows[0] ?? {}), type);
+    const headerReview = inspectHeaders(sourceHeaders ?? Object.keys(rows[0] ?? {}), type);
     const errors = [...headerReview.errors];
     const required = type === 'encuesta_titulados'
         ? ['anios_vida_profesional', 'situacion_laboral_actual', 'sector_empresa_trabajo']
@@ -349,24 +394,28 @@ export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'm
         const row = prepareRow(raw, type, unit);
         if (signatures.has(signature)) exactDuplicates++;
         signatures.add(signature);
-        const organization = normalizarTexto(row.nombre_empresa);
+        const organizationHeader = type === 'encuesta_empleadores' ? Object.keys(raw).find(header => mappedField(header, type) === 'nombre_empresa') : undefined;
+        const organization = normalizarTexto(organizationHeader ? raw[organizationHeader] : '');
         if (organization) organizations.set(organization, (organizations.get(organization) ?? 0) + 1);
         const sourceRow = typeof raw.__rowNum__ === 'number' ? raw.__rowNum__ + 1 : index + 2;
         row.fila_origen = sourceRow;
         if (!empty(row.respuesta_origen_id)) {
             const id = String(row.respuesta_origen_id);
             if (sourceIds.get(id) === signature) { duplicates++; return; }
-            if (sourceIds.has(id)) errors.push(`El identificador ${id} aparece con respuestas diferentes (fila ${sourceRow}).`);
+            if (sourceIds.has(id)) errors.push(`Un identificador de origen aparece con respuestas diferentes (fila ${sourceRow}). Revisa si corresponde a una reimportación o a una corrección autorizada.`);
             sourceIds.set(id, signature);
         }
         prepared.push(row);
         for (const [field, status] of Object.entries(row.calidad_datos)) {
             if (['invalida', 'ruta_desconocida'].includes(status.estado) ||
                 (status.estado === 'sin_respuesta' && required.includes(field))) {
-                issues.push({ fila: sourceRow, campo: field, mensaje: status.detalle ??
+                issues.push({ fila: sourceRow, campo: field, tipo: 'advertencia', mensaje: status.detalle ??
                     (status.estado === 'sin_respuesta' ? 'Falta una respuesta para esta pregunta.' :
                         status.estado === 'ruta_desconocida' ? 'Esta respuesta necesita revisión porque el cuestionario pudo cambiar.' :
-                            'No se pudo interpretar esta respuesta; el valor original se conserva.') });
+                            'No se pudo interpretar esta respuesta; el valor original se conserva.'),
+                    recomendacion: status.estado === 'sin_respuesta' ? 'Confirmar si la pregunta era aplicable; no completar con cero.' :
+                        status.estado === 'ruta_desconocida' ? 'Comparar con el instrumento y revisar la ruta condicional.' :
+                            'Comprobar la etiqueta o unidad en la fuente; no sustituir el valor automáticamente.' });
             }
         }
     });
@@ -389,7 +438,7 @@ export function canonicalResponse(raw: Row) {
     const entries = Object.entries(raw).filter(([h]) => {
         const header = normalizarTexto(h);
         return !/^(puntos|comentarios|total de puntos)\b/.test(header) &&
-            !header.includes('marca temporal') && !header.includes('correo electronico');
+            !header.includes('marca temporal') && !isPersonalHeader(h);
     })
         .map(([h, v]) => [cleanString(h), typeof v === 'object' && v !== null ? JSON.stringify(v) : cleanString(v)] as const)
         .sort(([a], [b]) => a.localeCompare(b, 'es'));
@@ -413,6 +462,13 @@ export function sourceRecordKey(row: Row, type: SurveyType): string | null {
 }
 
 export function normalizeStored(row: Row, type: SurveyType): Row {
+    const originals = row.respuestas_originales && typeof row.respuestas_originales === 'object' && !Array.isArray(row.respuestas_originales)
+        ? row.respuestas_originales as Row : null;
+    if (originals) {
+        const recovered = prepareRow(originals, type);
+        const knownFields = type === 'encuesta_titulados' ? Object.keys(graduateFieldLabels) : Object.keys(employerFieldLabels);
+        for (const field of knownFields) if (!(field in row) && field in recovered) row[field] = recovered[field];
+    }
     if (row.version_mapeo === MAPPING_VERSION) return row;
     if (row.raw_data && typeof row.raw_data === 'object' && !Array.isArray(row.raw_data)) {
         // Historical unit selections cannot override the audited Activity III

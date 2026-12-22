@@ -1,10 +1,24 @@
 import 'server-only';
-import type { SupabaseClient } from '@supabase/supabase-js';
 import { assertInstrumentDefinition } from './instrumentos';
 import { validateSubmission, validateConsent } from './validaciones';
 import type { DefinicionInstrumento, EnvioWeb, InstrumentoPublico } from './tipos';
 
-export async function obtenerInstrumentoPublico(client: SupabaseClient, codigoPublico: string): Promise<InstrumentoPublico | null> {
+export type SurveyRpcClient = {
+    rpc(name: string, args: Record<string, unknown>): PromiseLike<{ data: unknown; error: { code?: string; message?: string } | null }>;
+};
+
+export class DuplicateSubmissionConflict extends Error {
+    readonly kind = 'duplicate_conflict';
+    constructor() { super('El identificador de envío ya fue usado con otras respuestas.'); }
+}
+
+export class SurveySubmissionError extends Error {
+    constructor(readonly kind: 'invalid' | 'consent' | 'closed' | 'storage') {
+        super(kind === 'consent' ? 'El consentimiento vigente no coincide.' : kind === 'closed' ? 'El levantamiento está cerrado.' : kind === 'invalid' ? 'El envío no cumple las reglas del instrumento.' : 'No se pudo guardar el envío.');
+    }
+}
+
+export async function obtenerInstrumentoPublico(client: SurveyRpcClient, codigoPublico: string): Promise<InstrumentoPublico | null> {
     if (!/^[a-f0-9]{32}$/.test(codigoPublico)) return null;
     const { data, error } = await client.rpc('obtener_instrumento_publico', { p_codigo_publico: codigoPublico });
     if (error) throw new Error('No se pudo consultar la encuesta.');
@@ -20,11 +34,11 @@ export async function obtenerInstrumentoPublico(client: SupabaseClient, codigoPu
     };
 }
 
-export async function registrarRespuestaPublica(client: SupabaseClient, input: EnvioWeb) {
+export async function registrarRespuestaPublica(client: SurveyRpcClient, input: EnvioWeb) {
     const instrument = await obtenerInstrumentoPublico(client, input.codigoPublico);
     if (!instrument) throw new Error('La encuesta no está disponible.');
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.submissionId)) throw new Error('El identificador del envío no es válido.');
-    if (!validateConsent(instrument.definicion, input.consentimiento)) throw new Error('Debes aceptar la versión vigente del consentimiento para enviar la encuesta.');
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.submissionId)) throw new SurveySubmissionError('invalid');
+    if (!validateConsent(instrument.definicion, input.consentimiento)) throw new SurveySubmissionError('consent');
     const validation = validateSubmission(instrument.definicion, { respuestas: input.respuestas });
     if (!validation.ok) return { ok: false as const, issues: validation.issues };
     const { data, error } = await client.rpc('registrar_respuesta_encuesta_publica', {
@@ -34,6 +48,9 @@ export async function registrarRespuestaPublica(client: SupabaseClient, input: E
         p_consent_accepted: input.consentimiento.aceptado,
         p_answers: validation.respuestas,
     });
-    if (error) throw new Error('No se pudo registrar la respuesta. Comprueba que la encuesta siga activa e inténtalo una sola vez más con el mismo identificador.');
+    if (error?.code === '23505') throw new DuplicateSubmissionConflict();
+    if (error?.code === '55000') throw new SurveySubmissionError('closed');
+    if (error?.code === '22023') throw new SurveySubmissionError('consent');
+    if (error) throw new SurveySubmissionError('storage');
     return { ok: true as const, result: data as { response_id: number; duplicate: boolean } };
 }

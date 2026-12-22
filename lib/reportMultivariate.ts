@@ -96,6 +96,7 @@ export function buildFormationReportProfiles(rows: Row[]): ReportProfile[] {
             metricType: 'average',
             note: 'El financiamiento corresponde a estudios ya cursados; no representa una beca futura.',
             pair: row => {
+                if (normalizarTexto(row.interes_futuro_posgrado) !== 'si') return null;
                 const area = normalizarAreaPosgrado(row.area_interes_posgrado);
                 const funding = normalizarFinanciamiento(row.financiamiento_posgrado_cursado);
                 const years = experience(row);

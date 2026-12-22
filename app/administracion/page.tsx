@@ -5,11 +5,11 @@ import { ResetSurveysForm } from '@/components/admin/ResetSurveysForm';
 import { ClearDeletionHistoryForm } from '@/components/admin/ClearDeletionHistoryForm';
 
 export default async function AdministrationPage() {
-    const { client, user } = await requireAdministrator('/administracion');
+    const { client } = await requireAdministrator('/administracion');
     const history = await client.from('administracion_eventos').select('id,accion,detalle,created_at').order('created_at', { ascending: false }).limit(10);
     return <AdminSessionGuard>
         <div className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:py-8">
-            <header><h1 className="text-2xl font-bold text-slate-900">Administración de datos</h1><p className="mt-2 break-words text-sm text-slate-600">{user.email}</p></header>
+            <header><h1 className="text-2xl font-bold text-slate-900">Administración de datos</h1></header>
             <section className="grid gap-4 sm:grid-cols-2">
                 <Link href="/upload" className="rounded-2xl border border-slate-200 bg-white p-5 hover:border-umss-azul"><h2 className="font-semibold text-slate-900">Importar encuestas</h2><p className="mt-2 text-sm text-slate-600">Agrega respuestas desde Excel o CSV.</p></Link>
                 <Link href="/dashboard" className="rounded-2xl border border-slate-200 bg-white p-5 hover:border-umss-azul"><h2 className="font-semibold text-slate-900">Consultar y exportar</h2><p className="mt-2 text-sm text-slate-600">Indicadores e informes del estudio.</p></Link>
