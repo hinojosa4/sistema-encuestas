@@ -4,9 +4,10 @@ import { ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, PolarRadius
 import type { CompetencySummary, GraduateScope, MultipleSummary, RatingSummary } from '@/lib/competencies';
 import { Distribution, Indicator, percentLabel } from './AnalyticsUI';
 import { calcularDistribucionFrecuencias } from '@/lib/statistics';
-import type { Row } from '@/lib/importPipeline';
+import { normalizeEmployerSector, type Row } from '@/lib/importPipeline';
 import type { ReportProfile } from '@/lib/reportMultivariate';
 import { ReportMultivariateProfiles } from './ReportMultivariateProfiles';
+import { summarizeEmployerRoles } from '@/lib/employerRoles';
 
 const scoreLabel = (value: number | null) => value === null ? '—' : value.toLocaleString('es-BO', { maximumFractionDigits: 2 });
 
@@ -68,6 +69,7 @@ function MultiplePanel({ items, thematic = false }: { items: MultipleSummary[]; 
     const [table, setTable] = useState(false);
     const selected = items.find(r => r.campo === field) ?? items[0];
     if (!selected) return null;
+    const formatPct = (value: number) => `${value.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
     return <article className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
             <div><h3 className="font-semibold text-slate-900">{thematic ? 'Necesidades mencionadas por empleadores' : 'Prioridades curriculares señaladas por titulados'}</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">{thematic ? 'Conteo orientativo por palabras clave. Una mención expresa una necesidad, no una insuficiencia demostrada de los titulados.' : 'Cada opción cuenta una vez por persona. Las selecciones históricas se conservan sin exigir un número fijo de opciones.'}</p></div>
@@ -76,10 +78,11 @@ function MultiplePanel({ items, thematic = false }: { items: MultipleSummary[]; 
         <label className="mt-5 block text-sm font-medium text-slate-800">Pregunta a analizar
             <select value={selected.campo} onChange={e => setField(e.target.value)} className="mt-2 block w-full rounded-lg border border-slate-300 bg-white p-3 text-sm focus-visible:outline-2 focus-visible:outline-teal-700">{items.map(r => <option key={r.campo} value={r.campo}>{r.titulo}</option>)}</select>
         </label>
-        <p aria-live="polite" className="mt-4 text-sm leading-relaxed text-slate-600">Base: <strong>{selected.respondieron} personas respondieron esta pregunta</strong> · {selected.sinRespuesta} sin respuesta · {selected.noAplica} fuera de ruta.{thematic && ` ${selected.sinClasificar} respuestas no coincidieron con el catálogo.`} Los porcentajes pueden sumar más de 100% porque una persona puede {thematic ? 'mencionar varios temas' : 'elegir varias opciones'}.</p>
+        <p aria-live="polite" className="mt-4 text-sm leading-relaxed text-slate-600">Base: <strong>{selected.respondieron} personas respondieron esta pregunta</strong> · {selected.totalSelecciones} selecciones válidas · {selected.sinRespuesta} sin respuesta · {selected.noAplica} fuera de ruta.{thematic && ` ${selected.sinClasificar} respuestas no coincidieron con el catálogo.`} Los porcentajes pueden sumar más de 100% porque una persona puede {thematic ? 'mencionar varios temas' : 'elegir varias opciones'}.</p>
+        {selected.interpretacion && <p aria-live="polite" className="mt-4 rounded-xl border border-teal-200 bg-teal-50 p-4 text-sm leading-relaxed text-teal-950">{selected.interpretacion}</p>}
         {!selected.opciones.length ? <p className="mt-5 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-600">{selected.respondieron ? 'Hay respuestas, pero no hay coincidencias con el catálogo de temas. No se les asigna un tema por suposición.' : 'No hay respuestas para esta pregunta en la población seleccionada.'}</p> : table ? <div className="mt-5 overflow-x-auto">
-            <table className="w-full text-left text-sm"><caption className="sr-only">{selected.titulo}. Porcentajes sobre {selected.respondieron} personas.</caption><thead className="border-b border-slate-200 text-xs text-slate-600"><tr><th scope="col" className="py-3 pr-3">{thematic ? 'Tema mencionado' : 'Opción'}</th><th scope="col" className="p-3 text-right">Personas</th><th scope="col" className="py-3 pl-3 text-right">% de personas</th></tr></thead><tbody className="divide-y divide-slate-100">{selected.opciones.map(r => <tr key={r.nombre}><th scope="row" className="py-3 pr-3 font-normal text-slate-800">{r.nombre}</th><td className="p-3 text-right tabular-nums">{r.cantidad}</td><td className="py-3 pl-3 text-right tabular-nums">{percentLabel(r.porcentaje)}</td></tr>)}</tbody></table>
-        </div> : <div className="mt-6 space-y-5" role="list" aria-label={selected.titulo}>{selected.opciones.map(r => <div key={r.nombre} role="listitem"><div className="mb-2 flex items-baseline justify-between gap-4 text-sm"><span className="text-slate-800">{r.nombre}</span><span className="shrink-0 font-semibold tabular-nums">{percentLabel(r.porcentaje)} <span className="font-normal text-slate-500">({r.cantidad})</span></span></div><div aria-hidden="true" className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{ width: `${r.porcentaje}%` }} /></div></div>)}</div>}
+            <table className="w-full text-left text-sm"><caption className="sr-only">{selected.titulo}. Porcentajes sobre {selected.respondieron} personas.</caption><thead className="border-b border-slate-200 text-xs text-slate-600"><tr><th scope="col" className="py-3 pr-3">{thematic ? 'Tema mencionado' : 'Opción'}</th><th scope="col" className="p-3 text-right">Personas</th><th scope="col" className="py-3 pl-3 text-right">% de personas</th></tr></thead><tbody className="divide-y divide-slate-100">{selected.opciones.map(r => <tr key={r.nombre}><th scope="row" className="py-3 pr-3 font-normal text-slate-800">{r.nombre}</th><td className="p-3 text-right tabular-nums">{r.cantidad}</td><td className="py-3 pl-3 text-right tabular-nums">{formatPct(r.porcentaje)}</td></tr>)}</tbody></table>
+        </div> : <div className="mt-6 space-y-5" role="list" aria-label={selected.titulo}>{selected.opciones.map(r => <div key={r.nombre} role="listitem"><div className="mb-2 flex items-baseline justify-between gap-4 text-sm"><span className="text-slate-800">{r.nombre}</span><span className="shrink-0 font-semibold tabular-nums">{formatPct(r.porcentaje)} <span className="font-normal text-slate-500">({r.cantidad})</span></span></div><div aria-hidden="true" className="h-3 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-teal-700" style={{ width: `${r.porcentaje}%` }} /></div></div>)}</div>}
         {thematic && <article className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700"><h4 className="font-semibold text-slate-900">Cómo se agrupan las respuestas</h4><p className="mt-2 text-xs leading-relaxed text-slate-600">Los temas se muestran con los mismos nombres usados en la tabla de resultados.</p><div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{selected.opciones.map(topic => <div key={topic.nombre} className="rounded-lg border border-slate-200 bg-white p-3"><strong className="block text-teal-800">{topic.nombre}</strong><span className="mt-1 block text-xs text-slate-600">{topicDescription(topic.nombre)}</span></div>)}</div></article>}
     </article>;
 }
@@ -93,8 +96,8 @@ function EmployerRadar({ items, title, fields }: { items: RatingSummary[]; title
 function CurricularGapSynthesis({ summary: s }: { summary: CompetencySummary }) {
     const ventajas = s.mejoras.find(m => m.campo === 'asignaturas_ventaja_competitiva')?.opciones.slice(0, 4) ?? [];
     const menosUtiles = s.mejoras.find(m => m.campo === 'asignaturas_menos_utiles')?.opciones.slice(0, 4) ?? [];
+    const mejoras = s.mejoras.find(m => m.campo === 'aspectos_mejora');
     const emergentes = s.demanda.find(d => d.campo === 'areas_emergentes_importantes')?.opciones.slice(0, 4) ?? [];
-    const habilidades = s.demanda.find(d => d.campo === 'habilidades_fundamentales')?.opciones.slice(0, 3) ?? [];
 
     return (
         <article className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-sm space-y-4">
@@ -187,18 +190,16 @@ function CurricularGapSynthesis({ summary: s }: { summary: CompetencySummary }) 
             {/* Directrices para el Comité de Calidad y Malla */}
             <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-relaxed text-slate-700">
                 <p className="font-bold text-slate-900 mb-1">Directrices para la Actualización Curricular (Comité ARCUSUR):</p>
-                <div className="grid gap-3 sm:grid-cols-3 mt-2">
-                    <p><strong>• Actualización formal del plan:</strong> El 71,4% de los titulados exige actualizar la malla para atender las tendencias reales de la industria tecnológica.</p>
-                    <p><strong>• Integración de Soft Skills:</strong> Los empleadores priorizan {habilidades.length ? habilidades.map(h => h.nombre).join(', ') : 'habilidades de comunicación y trabajo colaborativo'}, destacando la resolución analítica de problemas.</p>
-                    <p><strong>• Reorientación de créditos:</strong> Disminuir carga horaria en áreas analógicas o desactualizadas para incorporar créditos modulares en DevOps, arquitecturas cloud y agentes de IA.</p>
-                </div>
+                <p className="mt-2" aria-live="polite">{mejoras?.interpretacion ?? 'No hay respuestas válidas para interpretar las mejoras curriculares.'}</p>
             </div>
         </article>
     );
 }
 
 function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
+    const [rubroView, setRubroView] = useState<'original' | 'agrupado'>('original');
     const total = rows.length;
+    const cargos = summarizeEmployerRoles(rows);
     const tipoOrg = calcularDistribucionFrecuencias(rows.map(r => String(r.tipo_organizacion ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
     const tamanoOrder = [
         'Micro (hasta 10 funcionarios)',
@@ -212,7 +213,12 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
         if (idxA >= 0 && idxB >= 0) return idxA - idxB;
         return b.cantidad - a.cantidad;
     });
-    const rubroOrg = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubrosOriginales = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubrosAgrupados = calcularDistribucionFrecuencias(rows.map(r => String(r.rubro_sector_categoria ?? normalizeEmployerSector(r.rubro_sector) ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
+    const rubroOrg = rubroView === 'original' ? rubrosOriginales : rubrosAgrupados;
+    const rubrosValidos = rows.filter(r => String(r.rubro_sector ?? '').trim()).length;
+    const rubrosAgrupadosValidos = rows.filter(r => Boolean(r.rubro_sector_categoria ?? normalizeEmployerSector(r.rubro_sector))).length;
+    const rubrosVistaValidos = rubroView === 'original' ? rubrosValidos : rubrosAgrupadosValidos;
     const contratacionHistorica = calcularDistribucionFrecuencias(rows.map(r => String(r.ha_contratado_sistemas ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
     const probabilidadFutura = calcularDistribucionFrecuencias(rows.map(r => String(r.probabilidad_incorporacion_futura ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
     const nivelDemandado = calcularDistribucionFrecuencias(rows.map(r => String(r.nivel_formacion_demandado ?? '').trim()).filter(Boolean)).sort((a, b) => b.cantidad - a.cantidad);
@@ -242,6 +248,28 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
                 </div>
             </header>
 
+            <div className="grid gap-4 sm:grid-cols-3">
+                <Indicator label="Empleadores encuestados" value={cargos.totalEmpleadores} detail="Base completa de la encuesta de empleadores." />
+                <Indicator label="Empleadores que respondieron cargos" value={cargos.respondieron} detail={`${cargos.sinRespuesta} sin respuesta a la pregunta de cargos.`} />
+                <Indicator label="Selecciones válidas de cargos" value={cargos.seleccionesValidas} detail="Opciones no vacías y reconocidas; duplicados por empleador se cuentan una vez." />
+            </div>
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                <h3 className="font-semibold text-slate-900">Cargos desempeñados por profesionales titulados</h3>
+                <p className="mt-2 text-sm leading-relaxed text-slate-600">{cargos.interpretacion}</p>
+                <div className="mt-4">
+                    <Distribution
+                        title="Distribución de cargos"
+                        description="Porcentaje de empleadores que mencionó cada cargo; denominador: empleadores que respondieron la pregunta."
+                        data={cargos.distribucion}
+                        denominator={cargos.respondieron}
+                        denominatorLabel={`${cargos.respondieron} empleadores que respondieron`}
+                        fractionDigits={2}
+                        tone="teal"
+                    />
+                </div>
+                <p className="mt-3 text-xs leading-relaxed text-slate-600">{cargos.nota}</p>
+            </section>
+
             <div className="grid gap-5 lg:grid-cols-2">
                 <Distribution
                     title="Tipo de organización"
@@ -258,12 +286,13 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
             </div>
 
             <div className="grid gap-5 lg:grid-cols-2">
-                <Distribution
-                    title="Rubro o sector de actividad"
-                    description="Sectores empresariales principales que demandan profesionales en Sistemas (Tabla 14 del informe)."
-                    data={rubroOrg}
-                    tone="blue"
-                />
+                <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div><h3 className="font-semibold text-slate-900">Rubro o sector de actividad</h3><p className="mt-1 text-xs text-slate-600">{rubroView === 'original' ? 'Categorías originales del instrumento.' : 'Vista agrupada adicional; no reemplaza los rubros originales.'} Base válida: {rubrosVistaValidos} de {total}; sin clasificación: {total - rubrosVistaValidos}.</p></div>
+                        <div className="flex rounded-lg border border-slate-200 p-1 text-xs" aria-label="Vista de rubros"><button type="button" aria-pressed={rubroView === 'original'} onClick={() => setRubroView('original')} className={`rounded-md px-3 py-2 ${rubroView === 'original' ? 'bg-umss-azul text-white' : 'text-slate-700'}`}>Originales</button><button type="button" aria-pressed={rubroView === 'agrupado'} onClick={() => setRubroView('agrupado')} className={`rounded-md px-3 py-2 ${rubroView === 'agrupado' ? 'bg-umss-azul text-white' : 'text-slate-700'}`}>Agrupados</button></div>
+                    </div>
+                    <div className="mt-4"><Distribution title={rubroView === 'original' ? 'Rubros originales' : 'Rubros agrupados'} description="Frecuencia y porcentaje sobre respuestas con rubro clasificado." data={rubroOrg} denominator={rubrosVistaValidos} denominatorLabel={`${rubrosVistaValidos} organizaciones clasificadas`} tone="blue" /></div>
+                </section>
                 <Distribution
                     title="Contratación de ingenieros en los últimos 5 años"
                     description="Histórico de incorporación laboral efectiva de titulados de la carrera (Tabla 15 del informe)."
@@ -325,9 +354,9 @@ export function TabEmpleadores({ summary: s, onScope, empleadores = [], reportPr
         {section === 'mejoras' && <MultiplePanel items={s.mejoras} />}
         {section === 'organizaciones' && <><EmployerOrganizationsProfile rows={empleadores} /><ReportMultivariateProfiles profiles={reportProfiles} title="Perfil de demanda laboral del informe" /></>}
         {section === 'empleadores' && <div className="space-y-6">
-            <RatingPanel items={s.perfilEmpleadores} title="Percepción del perfil y desempeño profesional" />
-            <MultiplePanel items={s.demanda} thematic />
-            <section aria-labelledby="vinculacion-title" className="rounded-2xl border border-slate-200 bg-white p-5"><h3 id="vinculacion-title" className="font-semibold text-slate-900">Vinculación institucional y alianzas</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">Muestra cómo valoran los empleadores la relación con la carrera, las oportunidades laborales, las pasantías y la retroalimentación institucional.</p><div className="mt-5"><RatingPanel items={s.vinculacion} title="Relación con empleadores: contexto institucional" /></div></section>
+            <section className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5"><h3 className="font-semibold text-slate-900">Competencias laborales y ética profesional</h3><p className="text-sm text-slate-600">Distribución íntegra. “No sabe” se conserva y se distingue de vacíos o valores inválidos; los porcentajes usan el total de empleadores.</p><div className="grid gap-4 lg:grid-cols-2">{s.hallazgosI315.map(item => <article key={item.campo} className="rounded-xl border border-slate-200 p-4"><h4 className="font-medium text-slate-900">{item.titulo}</h4><p className="mt-2 text-xs text-slate-600">Total: {item.total} empleadores · Opinión definida: {item.opinionesDefinidas} · Acuerdo: {item.acuerdo} de {item.total} ({item.porcentajeAcuerdo.toFixed(2)} %)</p><p className="my-3 text-sm text-teal-900">{item.interpretacion}</p><div aria-label={`Gráfico de ${item.titulo}`} className="space-y-2">{item.categorias.map(row => <div key={row.nombre}><div className="flex justify-between gap-3 text-sm"><span>{row.nombre}</span><strong>{row.cantidad} ({row.porcentaje.toFixed(2)} %)</strong></div><div className="mt-1 h-2 rounded bg-slate-100"><div className="h-2 rounded bg-teal-700" style={{width:`${row.porcentaje}%`}} /></div></div>)}</div><div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><caption className="sr-only">Frecuencias y porcentajes de {item.titulo}</caption><thead><tr className="border-b text-xs text-slate-600"><th className="py-2">Respuesta</th><th className="p-2 text-right">Frecuencia</th><th className="p-2 text-right">Porcentaje</th></tr></thead><tbody>{item.categorias.map(row=><tr key={row.nombre} className="border-b border-slate-100"><th scope="row" className="py-2 font-normal">{row.nombre}</th><td className="p-2 text-right">{row.cantidad}</td><td className="p-2 text-right">{row.porcentaje.toFixed(2)} %</td></tr>)}</tbody></table></div></article>)}</div></section>
+            <MultiplePanel items={[s.habilidadesBlandas]} thematic />
+            <section aria-labelledby="vinculacion-title" className="rounded-2xl border border-slate-200 bg-white p-5"><h3 id="vinculacion-title" className="font-semibold text-slate-900">Vinculación institucional y alianzas</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">Muestra cómo valoran los empleadores la relación con la carrera, las oportunidades laborales, las pasantías y la retroalimentación institucional.</p><article className="mt-4 rounded-xl border border-slate-200 p-4"><h4 className="font-medium text-slate-900">Consulta durante la autoevaluación</h4><p className="mt-1 text-sm text-slate-600">Distribución completa de {s.consultaAutoevaluacion.total} empleadores: {s.consultaAutoevaluacion.opinionesDefinidas} con opinión definida y {s.consultaAutoevaluacion.noSabe} “No sabe”.</p><div className="mt-3 grid gap-2 sm:grid-cols-2">{s.consultaAutoevaluacion.categorias.map(row=><div key={row.nombre} className="flex justify-between rounded-lg bg-slate-50 p-3 text-sm"><span>{row.nombre}</span><strong>{row.cantidad} ({row.porcentaje.toFixed(2)} %)</strong></div>)}</div><p className="mt-3 text-sm text-teal-900">{s.consultaAutoevaluacion.interpretacion}</p></article><div className="mt-5"><RatingPanel items={s.vinculacion} title="Relación con empleadores: contexto institucional" /></div><article className="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-4"><h4 className="font-medium text-slate-900">Participación en el Plan Estratégico</h4><p className="mt-1 text-sm text-slate-700">Información no disponible en la encuesta actual. No se reutilizan respuestas sobre autoevaluación como si midieran participación en el Plan Estratégico. La pregunta podrá reconocerse en futuras importaciones cuando el instrumento la incorpore.</p></article></section>
             <section aria-labelledby="radar-percepcion-title" className="rounded-2xl border border-slate-200 bg-white p-5"><div><h3 id="radar-percepcion-title" className="font-semibold text-slate-900">Radares de percepción</h3><p className="mt-2 text-sm leading-relaxed text-slate-600">Compara visualmente cómo valoran los empleadores el perfil profesional y la vinculación institucional. Las escalas se mantienen separadas.</p></div><div className="mt-5 grid gap-5 xl:grid-cols-2">
                 <EmployerRadar items={s.perfilEmpleadores} title="Perfil y competencias laborales generales" fields={[{campo:'confianza_carrera_formadora',label:'Confianza'},{campo:'consistencia_titulo_competencias',label:'Título y competencias'},{campo:'coherencia_perfil_desempeno',label:'Perfil y desempeño'},{campo:'evidencia_competencias_laborales',label:'Competencias laborales'},{campo:'valores_etica_responsabilidad',label:'Ética'}]} />
                 <EmployerRadar items={s.vinculacion} title="Vinculación institucional" fields={[{campo:'busqueda_talento_umss',label:'Búsqueda de talento'},{campo:'vinculos_oportunidades_laborales',label:'Oportunidades'},{campo:'participacion_difusion_pasantias',label:'Difusión y pasantías'},{campo:'consulta_retroalimentacion_plan',label:'Plan de estudios'},{campo:'consulta_procesos_autoevaluacion',label:'Autoevaluación'}]} />

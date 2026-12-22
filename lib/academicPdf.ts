@@ -5,7 +5,7 @@ import type { AnalysisReport } from './reports';
 const W = 595.28, H = 841.89, M = 56, CW = W - M * 2, BOTTOM = 72;
 const hex = (value: string) => rgb(...[1,3,5].map(i=>parseInt(value.slice(i,i+2),16)/255) as [number,number,number]);
 const BLUE = hex(UMSS_COLORS.azul), RED = hex(UMSS_COLORS.rojo), INK = rgb(.08,.1,.14), GRAY = rgb(.31,.35,.4), LIGHT = rgb(.9,.933,.969), LINE = rgb(.82,.84,.87);
-const fmt = (v: number, digits = 1) => v.toLocaleString('es-BO',{maximumFractionDigits:digits});
+const fmt = (v: number, digits = 2) => v.toLocaleString('es-BO',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 
 export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Array): Promise<Uint8Array> {
     const document = await PDFDocument.create();

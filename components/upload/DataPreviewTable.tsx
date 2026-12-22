@@ -11,6 +11,15 @@ const labels: Record<string, string> = {
     empresa_trabajo_actual: 'Empresa', rubro_empresa_trabajo: 'Rubro', respuesta_origen_id: 'Identificador original', fila_origen: 'Fila de origen',
 };
 
+function columnLabel(header: string) {
+    const suffixes: Array<[string, string]> = [
+        ['_codigo_original', 'código original'], ['_etiqueta_original', 'etiqueta original'],
+        ['_escala_origen', 'escala de origen'], ['_valor_transformado', 'valor derivado para análisis'],
+    ];
+    for (const [suffix, description] of suffixes) if (header.endsWith(suffix)) return `${fieldLabel(header.slice(0, -suffix.length))} · ${description}`;
+    return labels[header] ?? fieldLabel(header);
+}
+
 interface DataPreviewTableProps {
     headers: string[];
     dataPreview: Record<string, unknown>[];
@@ -65,7 +74,7 @@ export const DataPreviewTable: React.FC<DataPreviewTableProps> = ({
                         <tr>
                             {headers.map((h, idx) => (
                                 <th key={idx} className="px-3 py-2 border-r border-slate-200 whitespace-nowrap">
-                                    {labels[h] ?? fieldLabel(h)}
+                                    {columnLabel(h)}
                                 </th>
                             ))}
                         </tr>

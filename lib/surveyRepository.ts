@@ -1,47 +1,108 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { canonicalResponse, sha256, sourceRecordKey, type Row, type SurveyType } from './importPipeline';
+import { canonicalResponse, minimizeOriginalRow, sha256, sourceRecordKey, type Row, type SurveyType } from './importPipeline';
 import { UserFacingError } from './userMessages';
+import type { ContextoImportacionLevantamiento } from './encuestas/tipos';
 
-export async function readAllRows(client: SupabaseClient, table: SurveyType, columns = '*'): Promise<Row[]> {
-    const rows: Row[] = [];
-    const size = 1000;
-    for (let from = 0; ; from += size) {
-        const { data, error } = await client.from(table).select(columns).order('id').range(from, from + size - 1);
-        if (error) throw error;
-        const page = (data ?? []) as unknown as Row[];
-        rows.push(...page);
-        if (page.length < size) return rows;
+const optionalLegacyColumns = new Set(['version_mapeo', 'financiamiento_posgrado_futuro']);
+function missingOptionalColumn(error: unknown, candidates: Iterable<string>) {
+    const issue = error as { code?: string; message?: string; details?: string };
+    if (!['42703', 'PGRST204'].includes(issue?.code ?? '')) return null;
+    const description = `${issue.message ?? ''} ${issue.details ?? ''}`;
+    return [...candidates].find(column => optionalLegacyColumns.has(column) &&
+        new RegExp(`(^|[^a-z0-9_])${column}([^a-z0-9_]|$)`, 'i').test(description)) ?? null;
+}
+
+export async function readAllRows(client: SupabaseClient, table: SurveyType, columns = '*', optionalColumns: readonly string[] = []): Promise<Row[]> {
+    let requested = columns.split(',').map(column => column.trim()).filter(Boolean);
+    const optional = new Set(optionalColumns);
+    for (;;) {
+        const rows: Row[] = [];
+        const size = 1000;
+        try {
+            for (let from = 0; ; from += size) {
+                const { data, error } = await client.from(table).select(requested.join(',')).order('id').range(from, from + size - 1);
+                if (error) throw error;
+                const page = (data ?? []) as unknown as Row[];
+                rows.push(...page);
+                if (page.length < size) return rows;
+            }
+        } catch (error) {
+            const missingOptional = missingOptionalColumn(error, requested.filter(column => optional.has(column)));
+            if (!missingOptional) throw error;
+            requested = requested.filter(column => column !== missingOptional);
+        }
     }
 }
-export async function savePreparedRows(client: SupabaseClient, table: SurveyType, payload: Row[]) {
-    const stored = await readAllRows(client, table, 'id,raw_data,respuesta_origen_id,instrumento_origen,archivo_sha256,hoja_origen,fila_origen');
+async function scopedSourceKey(row: Row, table: SurveyType) {
+    const instrument = String(row.instrumento_origen ?? '').trim();
+    const raw = row.raw_data && typeof row.raw_data === 'object' && !Array.isArray(row.raw_data) ? row.raw_data as Row : {};
+    const sourceId = String(row.respuesta_origen_id ?? Object.entries(raw).find(([header]) => /^id$/i.test(header))?.[1] ?? '').trim();
+    const storedHash = String(row.respuesta_origen_id_hash ?? (/^sha256:[a-f0-9]{64}$/i.test(sourceId) ? sourceId.slice(7) : '')).trim();
+    const idHash = storedHash || (sourceId ? await sha256(`source-id-v1:${sourceId}`) : '');
+    const key = instrument && idHash ? JSON.stringify(['envio-v3', table, instrument, idHash]) : sourceRecordKey(row, table);
+    return key && row.levantamiento_id
+        ? JSON.stringify(['levantamiento-origen-v1', row.levantamiento_id, row.source_kind ?? 'excel_importado', key])
+        : key;
+}
+
+export async function savePreparedRows(client: SupabaseClient, table: SurveyType, payload: Row[], context?: ContextoImportacionLevantamiento) {
+    const columns = 'id,raw_data,respuesta_origen_id,instrumento_origen,archivo_sha256,hoja_origen,fila_origen' + (context ? ',levantamiento_id,source_kind' : '');
+    const stored = await readAllRows(client, table, columns);
     const known = new Map<string, Row>();
     for (const row of stored) {
-        const key = sourceRecordKey(row, table);
+        const key = await scopedSourceKey(row, table);
         if (key) known.set(key, row);
     }
     const fresh: Row[] = [];
     for (const row of payload) {
-        const key = sourceRecordKey(row, table);
+        // Keep source identifiers only as a one-way hash; strip direct contact
+        // fields and the full source row before persistence.
+        const minimized: Row = { ...row, raw_data: minimizeOriginalRow(row.raw_data && typeof row.raw_data === 'object' ? row.raw_data as Row : {}) };
+        const sourceId = String(row.respuesta_origen_id ?? '').trim();
+        if (sourceId) minimized.respuesta_origen_id = /^sha256:[a-f0-9]{64}$/i.test(sourceId)
+            ? sourceId.toLowerCase()
+            : `sha256:${await sha256(`source-id-v1:${sourceId}`)}`;
+        delete minimized.email_contacto;
+        delete minimized.telefono_contacto;
+        delete minimized.linkedin_url;
+        delete minimized.correo_electronico;
+        delete minimized.correo_microsoft;
+        delete minimized.nombre_microsoft;
+        if (minimized.respuestas_originales && typeof minimized.respuestas_originales === 'object') minimized.respuestas_originales = minimizeOriginalRow(minimized.respuestas_originales as Row);
+        const enriched: Row = context ? {
+            ...minimized,
+            levantamiento_id: context.levantamientoId,
+            source_kind: 'excel_importado',
+            instrumento_version_id: context.instrumentoVersionId,
+            instrumento_origen: `${String(row.instrumento_origen ?? table)}:levantamiento:${context.levantamientoId}`,
+        } : minimized;
+        const key = await scopedSourceKey(enriched, table);
         const previous = key ? known.get(key) : undefined;
         if (previous) {
-            if (!previous.raw_data || !row.raw_data ||
-                canonicalResponse(previous.raw_data as Row) !== canonicalResponse(row.raw_data as Row)) {
+            if (!previous.raw_data || !enriched.raw_data ||
+                canonicalResponse(previous.raw_data as Row) !== canonicalResponse(enriched.raw_data as Row)) {
                 throw new UserFacingError('Hay un envío ya registrado con información diferente. Revisa el archivo con el docente. No se reemplazó ningún dato.');
             }
             continue;
         }
         // Sin origen identificable cada fila se conserva, aunque su contenido sea igual.
-        fresh.push({ ...row, respuesta_hash: await sha256(key ?? `sin-identificador:${crypto.randomUUID()}`) });
-        if (key) known.set(key, row);
+        fresh.push({ ...enriched, respuesta_hash: await sha256(key ?? `sin-identificador:${crypto.randomUUID()}`) });
+        if (key) known.set(key, enriched);
     }
     if (!fresh.length) return { inserted: 0, skipped: payload.length };
     if (new TextEncoder().encode(JSON.stringify(fresh)).byteLength > 8 * 1024 * 1024) throw new UserFacingError('El archivo contiene demasiada información para guardarla de una vez. Divídelo en archivos más pequeños y vuelve a intentar.');
-    const { error, count } = await client.from(table).upsert(fresh, {
-        onConflict: 'respuesta_hash', ignoreDuplicates: true, count: 'exact', defaultToNull: false,
-    });
-    if (error) throw error;
-    return { inserted: count, skipped: count == null ? null : payload.length - count };
+    let writeRows = fresh;
+    for (;;) {
+        const { error, count } = await client.from(table).upsert(writeRows, {
+            onConflict: 'respuesta_hash', ignoreDuplicates: true, count: 'exact', defaultToNull: false,
+        });
+        if (!error) return { inserted: count, skipped: count == null ? null : payload.length - count };
+        const missingOptional = missingOptionalColumn(error, Object.keys(writeRows[0] ?? {}));
+        if (!missingOptional) throw error;
+        // The original answer remains in respuestas_originales/raw_data; only
+        // the optional denormalized column is omitted for older table schemas.
+        writeRows = writeRows.map(row => Object.fromEntries(Object.entries(row).filter(([column]) => column !== missingOptional)));
+    }
 }
 export type ReplacementPreview = { version: string; empleadores: number; titulados: number };
 export async function previewEmployerReplacement(client: SupabaseClient): Promise<ReplacementPreview> {

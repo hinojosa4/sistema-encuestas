@@ -18,6 +18,10 @@
     "financiamiento_posgrado_cursado": [
       "¿CUÁL FUE LA FUENTE DE FINANCIAMIENTO PARA CURSAR EL PROGRAMA INDICADO?"
     ],
+    "financiamiento_posgrado_futuro": [
+      "Fuente prevista para financiar futuros estudios de posgrado",
+      "¿Cuál sería su principal fuente de financiamiento para futuros estudios de posgrado?"
+    ],
     "nombre_programa_cursado": [
       "INDIQUE EL NOMBRE DEL PROGRAMA"
     ],

@@ -13,6 +13,8 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
     const edadTotal = s.edad.reduce((n, r) => n + r.cantidad, 0);
     const generoTotal = s.genero.reduce((n, r) => n + r.cantidad, 0);
     const remTotal = s.remuneracion.reduce((n, r) => n + r.cantidad, 0);
+    const percent2 = (value: number | null) => value === null ? 'Sin datos' : `${value.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}%`;
+    const number2 = (value: number) => value.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
     return <section className="space-y-6 [&>details]:hidden" aria-labelledby="hu1-title">
         <header>
@@ -22,8 +24,8 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
         </header>
 
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Indicator label="Media de experiencia profesional" value={s.experiencia.total ? numberLabel(s.experiencia.media) : '—'} unit="años" detail={<>{s.experiencia.total} respuestas válidas · {s.experienciaExcluidos} excluidas</>} />
-            <Indicator label="Mediana de experiencia" value={s.experiencia.total ? numberLabel(s.experiencia.mediana) : '—'} unit="años" detail={<>Desviación estándar muestral: {s.experiencia.total > 1 ? `${numberLabel(s.experiencia.desviacionEstandar)} años` : 'requiere al menos 2 respuestas'}</>} />
+            <Indicator label="Media de experiencia profesional" value={s.experiencia.total ? number2(s.experiencia.media) : '—'} unit="años" detail={<>{s.experiencia.total} respuestas válidas · {s.experienciaExcluidos} excluidas</>} />
+            <Indicator label="Mediana de experiencia" value={s.experiencia.total ? numberLabel(s.experiencia.mediana) : '—'} unit="años" detail={<>Desviación estándar muestral: {s.experiencia.total > 1 ? `${number2(s.experiencia.desviacionEstandar)} años` : 'requiere al menos 2 respuestas'}</>} />
             <Indicator label="Ocupación actual" value={percentLabel(s.ocupacion.porcentaje)} detail={<>{s.ocupacion.cantidad} de {s.ocupacion.validos} trabajan en organización o emprendimiento · {s.ocupacion.excluidos} excluidas</>} />
             <Indicator label="Primer empleo temprano" value={percentLabel(s.insercion.porcentaje)} detail={<>{s.insercion.cantidad} de {s.insercion.validos}: antes de titularse o hasta 4 meses · {s.insercion.excluidos} sin plazo utilizable</>} />
         </div>
@@ -33,6 +35,59 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
             <Distribution title="Tiempo hasta el primer empleo" description="Plazos en orden temporal hasta el primer empleo relacionado con la carrera." data={plazos} tone="teal" />
             <Distribution title="Experiencia profesional" description="Grupos fijos para comparar la composición de la muestra." data={s.experienciaGrupos} />
             <Distribution title="Sector de desempeño" description="Solo quienes trabajan en una organización y declaran un sector válido." data={[...s.sectores].sort((a, b) => b.cantidad - a.cantidad)} tone="teal" />
+        </div>
+
+        <Distribution title="Desempleo acumulado declarado" description={`Meses totales sin empleo a lo largo de la vida profesional. Los números sin unidad se interpretan como meses; base válida ${s.desempleo.total}, excluidas ${s.desempleoExcluidos}. No es el plazo hasta el primer empleo, que se muestra por separado.`} data={s.desempleoDistribucion} tone="teal" />
+        <Distribution title="Frecuencias exactas de experiencia profesional" description={`Respuestas válidas por años declarados. Los valores numéricos sin unidad se interpretan como años; base válida ${s.experiencia.total}, excluidas ${s.experienciaExcluidos}.`} data={s.experienciaFrecuencias} />
+
+        <details className="rounded-2xl border border-slate-200 bg-white p-5">
+            <summary className="cursor-pointer font-semibold text-slate-900">Antigüedad en el trabajo actual</summary>
+            <p className="mt-2 text-sm text-slate-600">Intervalos declarados por quienes trabajan actualmente. Base válida: {s.antiguedadLaboral.validas} de {s.antiguedadLaboral.total}; {s.antiguedadLaboral.sinRespuesta} sin categoría reconocida. No se calcula una media porque los intervalos no representan duraciones exactas.</p>
+            <div className="mt-4"><Distribution title="Distribución de antigüedad laboral" description="Frecuencias y porcentajes sobre respuestas válidas; ordenados por intervalo declarado." data={s.antiguedadLaboral.distribucion} tone="teal" /></div>
+        </details>
+
+        <section className="space-y-4" aria-labelledby="employment-count-title">
+            <header>
+                <h3 id="employment-count-title" className="text-xl font-bold text-slate-900">Cantidad de empleos desde la titulación</h3>
+                <p className="mt-1 text-sm text-slate-500">Incluye el empleo actual si corresponde. “Más de 3” se mantiene como categoría abierta; no se asigna un valor numérico ni se calcula una media.</p>
+            </header>
+            <div className="grid gap-4 sm:grid-cols-3">
+                <Indicator label="Respuestas válidas" value={s.cantidadEmpleos.validas} detail={`De ${s.cantidadEmpleos.total} registros; porcentajes sobre esta pregunta.`} />
+                <Indicator label="Sin respuesta" value={s.cantidadEmpleos.sinRespuesta} detail="Registros sin una categoría de cantidad de empleos reconocida." />
+                <Indicator label="Interpretación" value="Frecuencia más alta" detail={s.cantidadEmpleos.interpretacion} />
+            </div>
+            <Distribution title="Cantidad de empleos desde la titulación" description="Frecuencia y porcentaje sobre las respuestas válidas, en el orden ordinal de las categorías." data={s.cantidadEmpleos.distribucion} />
+        </section>
+
+        <section className="space-y-5 border-t border-slate-200 pt-6" aria-labelledby="entrepreneurship-title">
+            <header>
+                <p className="text-xs font-semibold uppercase tracking-widest text-teal-700">Empleabilidad y actividad independiente</p>
+                <h3 id="entrepreneurship-title" className="mt-2 text-xl font-bold tracking-tight text-slate-900">Caracterización de emprendimientos</h3>
+                <p className="mt-1 text-sm text-slate-600">Las características se calculan únicamente entre quienes declararon emprendimiento propio; cada pregunta muestra su propia base válida.</p>
+            </header>
+            <div className="grid gap-4 sm:grid-cols-3">
+                <Indicator label="Emprendimientos propios" value={s.emprendimientos.cantidad} detail={`De ${s.emprendimientos.totalTitulados} titulados; indicador general de la muestra.`} />
+                <Indicator label="Porcentaje de titulados" value={percent2(s.emprendimientos.porcentaje)} detail="Denominador: total de titulados, no las respuestas de las preguntas específicas del emprendimiento." />
+                <Indicator label="Categoría Spin-off" value={s.emprendimientos.spinOffCount} detail={s.emprendimientos.spinOffEstado} />
+            </div>
+            <p className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">{s.emprendimientos.origen.interpretacion}</p>
+            <div className="grid gap-5 lg:grid-cols-2">
+                <Distribution title="Origen del emprendimiento" description={`Base válida: ${s.emprendimientos.origen.validas} de ${s.emprendimientos.cantidad} emprendedores; ${s.emprendimientos.origen.sinRespuesta} sin respuesta. StartUp y Spin-off se mantienen como categorías diferentes. ${s.emprendimientos.spinOffEstado}.`} data={s.emprendimientos.origen.distribucion} />
+                <Distribution title="Tipo de entregable" description={`Producto, servicio o ambos. Base válida: ${s.emprendimientos.entregable.validas} de ${s.emprendimientos.cantidad}; ${s.emprendimientos.entregable.sinRespuesta} sin respuesta.`} data={s.emprendimientos.entregable.distribucion} tone="teal" />
+                <Distribution title="Financiamiento del negocio" description={`Base válida: ${s.emprendimientos.financiamiento.validas} de ${s.emprendimientos.cantidad}; ${s.emprendimientos.financiamiento.sinRespuesta} sin respuesta.`} data={s.emprendimientos.financiamiento.distribucion} fractionDigits={2} />
+                <Distribution title="Satisfacción con el rendimiento del negocio" description={`Base válida: ${s.emprendimientos.satisfaccion.validas} de ${s.emprendimientos.cantidad}; ${s.emprendimientos.satisfaccion.sinRespuesta} sin respuesta.`} data={s.emprendimientos.satisfaccion.distribucion} tone="teal" />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+                <p className="text-xs leading-relaxed text-slate-600">{s.emprendimientos.entregable.interpretacion}</p>
+                <p className="text-xs leading-relaxed text-slate-600">{s.emprendimientos.financiamiento.interpretacion}</p>
+                <p className="text-xs leading-relaxed text-slate-600">{s.emprendimientos.satisfaccion.interpretacion}</p>
+            </div>
+        </section>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+            <Indicator label="Varianza muestral de experiencia" value={s.experiencia.varianzaMuestral === null ? 'Sin datos' : number2(s.experiencia.varianzaMuestral)} unit="años²" detail={`Base: ${s.experiencia.total} válidas; ${s.experienciaExcluidos} excluidas.`} />
+            <Indicator label="Moda de experiencia" value={s.experiencia.modas.length ? s.experiencia.modas.map(numberLabel).join(', ') : 'Sin moda'} unit={s.experiencia.modas.length ? 'años' : undefined} detail="Valor o valores con mayor frecuencia en las respuestas válidas." />
+            <Indicator label="Mínimo, máximo y rango" value={s.experiencia.minimo === null ? 'Sin datos' : `${numberLabel(s.experiencia.minimo)}–${numberLabel(s.experiencia.maximo!)} (${numberLabel(s.experiencia.rango!)})`} unit={s.experiencia.minimo === null ? undefined : 'años'} detail="Mínimo–máximo (rango), calculados sin imputar respuestas excluidas." />
         </div>
 
         <div className="grid gap-5 lg:grid-cols-3">
@@ -53,7 +108,11 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
                 </div>
                 <p className="mt-3 text-xs text-slate-500">Base: {s.experiencia.total} respuestas con experiencia válida.</p>
             </article>
-            <Indicator label="Media del tiempo sin empleo declarado" value={s.desempleo.total ? numberLabel(s.desempleo.media) : '—'} unit="meses" detail={<>Mediana: {s.desempleo.total ? `${numberLabel(s.desempleo.mediana)} meses` : 'sin datos'}<br />{s.desempleo.total} respuestas con unidad conocida · {s.desempleoExcluidos} excluidas. No representa necesariamente el desempleo actual.</>} />
+            <div className="space-y-4">
+                <Indicator label="Desempleo acumulado medio" value={s.desempleo.total ? number2(s.desempleo.media) : '—'} unit="meses" detail={<>Mediana: {s.desempleo.total ? `${numberLabel(s.desempleo.mediana)} meses` : 'sin datos'} · suma: {number2(s.desempleoSuma)} meses<br />{s.desempleo.total} respuestas válidas de {s.desempleo.total + s.desempleoExcluidos}; {s.desempleoExcluidos} excluidas. Los números sin unidad se interpretan como meses.</>} />
+                <Indicator label="Personas con cero meses acumulados" value={s.desempleoCero.cantidad} unit="personas" detail={<>{percent2(s.desempleoCero.porcentaje)} de las respuestas válidas. Cero se conserva como respuesta válida.</>} />
+                <Indicator label="Personas con menos de 3 meses acumulados" value={s.desempleoMenosTres.cantidad} unit="personas" detail={<>{percent2(s.desempleoMenosTres.porcentaje)} de las respuestas válidas.</>} />
+            </div>
         </div>
 
         {/* Perfil demográfico y remuneración salarial (Tablas 4, 5 y 22 del informe) */}

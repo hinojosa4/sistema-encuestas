@@ -2,7 +2,6 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { supabase } from '@/lib/supabaseClient';
 import { resumirFormacion, resumirFinanciamiento } from '@/lib/postgraduate';
 import {
     BarChart3, RefreshCw, GraduationCap, Building2
@@ -19,7 +18,7 @@ import { EmptyAnalysis } from '@/components/dashboard/EmptyAnalysis';
 import { resumirEmpleabilidad } from '@/lib/employability';
 import { resumirCompetencias, type GraduateScope } from '@/lib/competencies';
 import { normalizeStored, type Row } from '@/lib/importPipeline';
-import { readAllRows, databaseMessage } from '@/lib/surveyRepository';
+import { databaseMessage } from '@/lib/surveyRepository';
 import { buildCrossAnalyses } from '@/lib/crossAnalysis';
 import { buildEmployabilityProfiles, buildEmployabilityRelations } from '@/lib/employabilityAnalysis';
 import { buildFormationRelations } from '@/lib/formationAnalysis';
@@ -30,8 +29,10 @@ import { QuickExportMenu } from './QuickExportMenu';
 import { buildInformeMultivariable } from '@/lib/informeMultivariable';
 
 async function loadSurveys() {
-    const [t, e] = await Promise.all([readAllRows(supabase, 'encuesta_titulados'), readAllRows(supabase, 'encuesta_empleadores')]);
-    return [t.map(r => normalizeStored(r, 'encuesta_titulados')), e.map(r => normalizeStored(r, 'encuesta_empleadores'))] as const;
+    const response = await fetch('/api/surveys/analysis', { cache: 'no-store' });
+    if (!response.ok) throw new Error('No se pudieron cargar los datos de análisis.');
+    const data = await response.json() as { titulados: Row[]; empleadores: Row[] };
+    return [data.titulados.map(r => normalizeStored(r, 'encuesta_titulados')), data.empleadores.map(r => normalizeStored(r, 'encuesta_empleadores'))] as const;
 }
 
 export default function DashboardScreen() {

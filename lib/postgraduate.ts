@@ -18,6 +18,12 @@ const financing = new Map([
     ['beca parcial', 'Beca parcial'],
 ]);
 export const normalizarFinanciamiento = (value: unknown) => financing.get(normalizarTexto(value)) ?? null;
+const futureFunding = new Map([
+    ['recursos propios', 'Recursos propios'], ['becas', 'Becas'], ['beca', 'Becas'],
+    ['prestamos educativos', 'Préstamos educativos'], ['credito educativo', 'Préstamos educativos'],
+    ['apoyo empresarial', 'Apoyo empresarial'], ['otros', 'Otros'], ['otro', 'Otros'],
+]);
+export const normalizarFinanciamientoFuturo = (value: unknown) => futureFunding.get(normalizarTexto(value)) ?? null;
 const yes = (value: unknown) => normalizarTexto(value) === 'si';
 const sortedFrequency = (values: string[]) => calcularDistribucionFrecuencias(values).sort((a, b) => b.cantidad - a.cantidad);
 const thematicAreas = ['IA', 'Ingeniería de Software', 'Redes de Datos y Seguridad', 'Base de Datos', 'Robótica'];
@@ -32,6 +38,9 @@ export function resumirFormacion(rows: Row[]) {
     const levelsDone = rows.filter(r => yes(r.ha_realizado_posgrado))
         .map(r => normalizarNivelPosgrado(r.nivel_posgrado_cursado)).filter((v): v is string => v !== null);
     const sinInteres = rows.filter(r => normalizarTexto(r.interes_futuro_posgrado) === 'no').length;
+    const redSi = rows.filter(r => normalizarTexto(r.interes_red_contactos) === 'si').length;
+    const redNo = rows.filter(r => normalizarTexto(r.interes_red_contactos) === 'no').length;
+    const redBase = redSi + redNo;
     const conArea = areas.reduce((n, r) => n + r.cantidad, 0);
 
     // Lugares cursados (Tabla 8 del informe, n=98) y preferidos (Tabla 10 del informe, n=123)
@@ -48,6 +57,7 @@ export function resumirFormacion(rows: Row[]) {
 
     return {
         total: rows.length, interesados: interested.length, sinInteres,
+        redEgresados: { total: rows.length, validas: redBase, sinRespuesta: rows.length - redBase, si: redSi, no: redNo, porcentajeSi: redBase ? Number((redSi / redBase * 100).toFixed(2)) : 0, distribucion: [{ nombre: 'Sí', cantidad: redSi, porcentaje: redBase ? Number((redSi / redBase * 100).toFixed(2)) : 0 }, { nombre: 'No', cantidad: redNo, porcentaje: redBase ? Number((redNo / redBase * 100).toFixed(2)) : 0 }] },
         interesNoUtilizable: rows.length - interested.length - sinInteres,
         areas, niveles: sortedFrequency(levelsDone), concentracion: calcularConcentracion(areas),
         sinArea: interested.length - conArea,
@@ -76,7 +86,23 @@ export function resumirFinanciamiento(rows: Row[]) {
         pares.push({ varX: nivel, varY: fuente });
     }
     pares.sort((a, b) => levels.indexOf(a.varX) - levels.indexOf(b.varX) || a.varY.localeCompare(b.varY, 'es'));
-    const distribucion = sortedFrequency(fuentes);
+    const pct2 = (n: number) => Number((fuentes.length ? n / fuentes.length * 100 : 0).toFixed(2));
+    const distribucion = sortedFrequency(fuentes).map(row => ({ ...row, porcentaje: pct2(row.cantidad) }));
+    const totalBecas = fuentes.filter(f => f === 'Beca total' || f === 'Beca parcial').length;
+    const propias = fuentes.filter(f => f === 'Recursos propios').length;
+    const distribucionAgrupada = [
+        { nombre: 'Recursos propios', cantidad: propias, porcentaje: pct2(propias) },
+        { nombre: 'Becas parciales y totales', cantidad: totalBecas, porcentaje: pct2(totalBecas) },
+    ].filter(row => row.cantidad > 0);
+    const fmtPct = (n: number) => (fuentes.length ? n / fuentes.length * 100 : 0).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const interpretacion = fuentes.length
+        ? `De los ${fuentes.length} titulados que respondieron esta pregunta, ${propias} financiaron sus estudios con recursos propios (${fmtPct(propias)} %) y ${totalBecas} accedieron a becas parciales o totales (${fmtPct(totalBecas)} %).`
+        : 'No hay respuestas válidas sobre financiamiento de estudios cursados.';
+    const futureRows = rows.map(row => normalizarFinanciamientoFuturo(row.financiamiento_posgrado_futuro)).filter((v): v is string => v !== null);
+    const financiamientoFuturo = sortedFrequency(futureRows).map(row => ({ ...row, porcentaje: Number((row.cantidad / futureRows.length * 100).toFixed(2)) }));
+    const notaFinanciamientoFuturo = financiamientoFuturo.length
+        ? 'Distribución de fuentes previstas declaradas para futuros estudios.'
+        : 'La encuesta actual no dispone de información específica sobre el financiamiento previsto para futuros estudios de posgrado';
     const conBeca = fuentes.filter(f => f === 'Beca total' || f === 'Beca parcial').length;
     
     // Versión agrupada (2x2) para contraste y Test Exacto de Fisher (Cruce A de ARCUSUR)
@@ -86,7 +112,8 @@ export function resumirFinanciamiento(rows: Row[]) {
     }));
 
     return {
-        total: rows.length, fuentesValidas: fuentes.length, distribucion,
+        total: rows.length, fuentesValidas: fuentes.length, distribucion, distribucionAgrupada, interpretacion,
+        financiamientoFuturo, financiamientoFuturoValidas: futureRows.length, notaFinanciamientoFuturo,
         conBeca, porcentajeBeca: fuentes.length ? conBeca / fuentes.length * 100 : null,
         chi: calcularChiCuadrada(pares),
         chiAgrupada: calcularChiCuadrada(paresAgrupados),

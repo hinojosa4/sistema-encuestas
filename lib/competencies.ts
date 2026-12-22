@@ -2,12 +2,37 @@ import { codigoOrdinal, normalizarTexto } from './dataMappers';
 import { cleanString, employerScales, normalizarSituacion, splitSelections, type Row } from './importPipeline';
 import { calcularEstadisticasUnivariadas } from './statistics';
 import { fieldLabel } from './surveyFields';
-import { summarizeEmerging, emergingRules } from './emergingAreas';
+import { summarizeThemesForField, emergingRules, type ThemeField } from './emergingAreas';
 
 export type GraduateScope = 'experiencia' | 'todos';
 const object = (value: unknown): Row => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Row : {};
 const graduateCategories = ['Totalmente en desacuerdo', 'En desacuerdo', 'De acuerdo', 'Totalmente de acuerdo'];
 const employerCategories = ['Totalmente en desacuerdo', 'Parcialmente de acuerdo', 'Totalmente de acuerdo'];
+const employerFindingFields = ['evidencia_competencias_laborales', 'valores_etica_responsabilidad', 'consulta_procesos_autoevaluacion'];
+
+/** Distribución íntegra del instrumento empleador; No sabe forma parte de la base, no de los vacíos. */
+export function summarizeEmployerFinding(rows: Row[], campo: string) {
+    const labels = ['Totalmente de acuerdo', 'Parcialmente de acuerdo', 'Totalmente en desacuerdo', 'No sabe'];
+    const counts = new Map(labels.map(label => [label, 0]));
+    let sinRespuesta = 0, invalida = 0;
+    for (const row of rows) {
+        const original = object(row.respuestas_originales);
+        const value = Object.hasOwn(original, campo) ? original[campo] : row[campo];
+        const normalized = normalizarTexto(value);
+        const category = normalized === 'totalmente de acuerdo' ? labels[0]
+            : normalized === 'parcialmente de acuerdo' ? labels[1]
+            : normalized === 'totalmente en desacuerdo' || normalized === 'totalmente desacuerdo' ? labels[2]
+            : normalized === 'no sabe' ? labels[3] : null;
+        if (category) counts.set(category, (counts.get(category) ?? 0) + 1);
+        else if (!cleanString(value)) sinRespuesta++;
+        else invalida++;
+    }
+    const total = rows.length;
+    const categorias = labels.map(nombre => ({ nombre, cantidad: counts.get(nombre) ?? 0, porcentaje: total ? Number(((counts.get(nombre) ?? 0) / total * 100).toFixed(2)) : 0 }));
+    const acuerdo = (counts.get(labels[0]) ?? 0) + (counts.get(labels[1]) ?? 0);
+    return { campo, titulo: fieldLabel(campo), base: total, total, sinRespuesta, invalida, noSabe: counts.get(labels[3]) ?? 0, opinionesDefinidas: total - (counts.get(labels[3]) ?? 0) - sinRespuesta - invalida, acuerdo, porcentajeAcuerdo: total ? Number((acuerdo / total * 100).toFixed(2)) : 0, categorias,
+        interpretacion: `El acuerdo total o parcial es de ${acuerdo} de ${total} empleadores (${total ? (acuerdo / total * 100).toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0,00'} %); “No sabe” se conserva en la distribución completa.` };
+}
 export const hasWorkExperience = (row: Row) => {
     const status = normalizarSituacion(row.situacion_laboral_actual);
     return status === 'Empleado en Organización' || status === 'Emprendimiento Propio' ||
@@ -60,8 +85,44 @@ export type RatingSummary = ReturnType<typeof summarizeRating>;
 export type MultipleSummary = {
     campo: string; titulo: string; fuente: string; base: number; respondieron: number;
     sinRespuesta: number; noAplica: number; sinClasificar: number;
+    totalSelecciones: number; interpretacion?: string;
     opciones: { nombre: string; cantidad: number; porcentaje: number }[];
 };
+
+const curricularImprovementName = (value: string) => {
+    const key = normalizarTexto(value);
+    if (key.startsWith('actualizacion constante del plan de estudios')) return 'Actualización constante del plan de estudios';
+    if (key.startsWith('mayor relacionamiento del estudiante con las empresas')) return 'Mayor vinculación con empresas mediante prácticas';
+    if (key.startsWith('mayor integracion de la teoria')) return 'Integración de teoría y práctica';
+    if (key.startsWith('ofrecimiento de mas opciones de especializacion')) return 'Más opciones de especialización';
+    if (key.startsWith('incremento de actividades extracurriculares')) return 'Incremento de actividades extracurriculares';
+    if (key.startsWith('la distribucion de horarios')) return 'Distribución de horarios';
+    return cleanString(value);
+};
+
+function interpretCurricularImprovements(options: MultipleSummary['opciones'], respondieron: number) {
+    if (!options.length || !respondieron) return 'No hay respuestas válidas para interpretar las mejoras curriculares.';
+    const pct = (value: number) => value.toLocaleString('es-BO', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const phrase = (name: string) => {
+        const key = normalizarTexto(name);
+        if (key.startsWith('actualizacion constante')) return 'actualización constante del plan de estudios';
+        if (key.startsWith('mayor vinculacion')) return 'una mayor vinculación con empresas';
+        if (key.startsWith('integracion de teoria')) return 'una mayor integración entre teoría y práctica';
+        if (key.startsWith('mas opciones')) return 'más opciones de especialización';
+        if (key.startsWith('incremento de actividades')) return 'más actividades extracurriculares';
+        if (key.startsWith('distribucion de horarios')) return 'una mejor distribución de horarios';
+        return name.toLocaleLowerCase('es-BO');
+    };
+    const ranked = options.slice(0, 3);
+    const first = ranked[0];
+    const lead = normalizarTexto(first.nombre).startsWith('actualizacion constante')
+        ? `La ${phrase(first.nombre)} constituye la principal demanda de los titulados`
+        : `La principal demanda de los titulados es ${phrase(first.nombre)}`;
+    const detail = `, con ${first.cantidad} de ${respondieron} respuestas (${pct(first.porcentaje)} %)`;
+    if (ranked.length === 1) return `${lead}${detail}.`;
+    if (ranked.length === 2) return `${lead}${detail}, seguida de ${phrase(ranked[1].nombre)} (${pct(ranked[1].porcentaje)} %).`;
+    return `${lead}${detail}, seguida de ${phrase(ranked[1].nombre)} (${pct(ranked[1].porcentaje)} %) y ${phrase(ranked[2].nombre)} (${pct(ranked[2].porcentaje)} %).`;
+}
 
 export function summarizeSelections(rows: Row[], campo: string): MultipleSummary {
     const counts = new Map<string, { nombre: string; cantidad: number }>();
@@ -76,23 +137,38 @@ export function summarizeSelections(rows: Row[], campo: string): MultipleSummary
         // Una persona solo cuenta una vez por opción, aunque cambien acentos o espacios.
         const seen = new Set<string>();
         for (const option of options) {
-            const key = normalizarTexto(option);
+            const displayName = campo === 'aspectos_mejora' ? curricularImprovementName(option) : cleanString(option);
+            const key = normalizarTexto(displayName);
             if (!key || seen.has(key)) continue;
             seen.add(key);
-            const entry = counts.get(key) ?? { nombre: cleanString(option), cantidad: 0 };
+            const entry = counts.get(key) ?? { nombre: displayName, cantidad: 0 };
             entry.cantidad++; counts.set(key, entry);
         }
     }
+    const opciones = [...counts.values()].sort((a, b) => b.cantidad - a.cantidad)
+        .map(r => ({ ...r, porcentaje: respondieron ? Number((r.cantidad / respondieron * 100).toFixed(2)) : 0 }));
+    const totalSelecciones = opciones.reduce((sum, row) => sum + row.cantidad, 0);
     return {
         campo, titulo: fieldLabel(campo), fuente: 'Titulados', base: rows.length,
         respondieron, noAplica, sinRespuesta: rows.length - respondieron - noAplica, sinClasificar: 0,
-        opciones: [...counts.values()].sort((a, b) => b.cantidad - a.cantidad).map(r => ({ ...r, porcentaje: r.cantidad / respondieron * 100 })),
+        totalSelecciones, interpretacion: campo === 'aspectos_mejora' ? interpretCurricularImprovements(opciones, respondieron) : undefined,
+        opciones,
     };
 }
 
 // Clasificación reproducible de menciones, no de suficiencia ni de brechas.
 // Una respuesta puede pertenecer a varios temas. No se publican textos individuales.
-export const themeRules = [
+export const themeRules = emergingRules.map(r => ({ ...r, pattern: r.patron }));
+const skillThemeRules = [
+    { nombre: 'Comunicación efectiva', pattern: /\b(comunicacion|comunicativas|comunicarse|communication|expresion|presentacion de ideas|asertiva)\b/ },
+    { nombre: 'Trabajo en equipo', pattern: /\b(trabajo en equipo|trabajar en equipo|trabajo en grupo|equipos interdisciplinarios|colaboracion|colaborativo|colaborativa)\b/ },
+    { nombre: 'Liderazgo', pattern: /\b(liderazgo|liderar|lider)\b/ },
+    { nombre: 'Pensamiento crítico', pattern: /\b(pensamiento critico|criterio tecnico|criterio profesional)\b/ },
+    { nombre: 'Resolución de problemas', pattern: /\b(resolucion de problemas|resolver problemas|solucion de problemas|solucionar problemas|diagnostico|analisis de problemas)\b/ },
+    { nombre: 'Adaptabilidad', pattern: /\b(adaptacion|adaptabilidad|adaptarse|versatilidad|flexibilidad)\b/ },
+    { nombre: 'Responsabilidad y ética', pattern: /\b(responsabilidad|responsable|compromiso|confiabilidad|disciplina|etica|etico|honestidad)\b/ },
+    { nombre: 'Creatividad e innovación', pattern: /\b(creatividad|creativo|innovacion|innovar|diseno de soluciones)\b/ },
+    { nombre: 'Aprendizaje continuo e iniciativa', pattern: /\b(aprendizaje|aprender|autoaprendizaje|autodidacta|formacion continua|actualizacion|iniciativa|proactividad|investigacion)\b/ },
     { nombre: 'Inteligencia artificial', pattern: /\b(ia|inteligencia artificial|machine learning|deep learning|aprendizaje automatico)\b/ },
     { nombre: 'Desarrollo de software', pattern: /\b(software|programacion|desarrollo web|desarrollo movil|python|java|javascript|typescript|react|angular|flutter|spring|net)\b/ },
     { nombre: 'Datos y bases de datos', pattern: /\b(datos|data|sql|bases de datos|base de datos|power bi|tableau)\b/ },
@@ -107,31 +183,30 @@ export const themeRules = [
     { nombre: 'Ética y responsabilidad', pattern: /\b(etica|etico|responsabilidad|responsable|honestidad)\b/ },
     { nombre: 'Liderazgo', pattern: /\b(liderazgo|liderar|lider)\b/ },
 ];
+const activeSkillThemeRules = skillThemeRules.filter(rule => !new Set(['comunicacion','trabajo en equipo','liderazgo','analisis y resolucion de problemas','aprendizaje y adaptacion','etica y responsabilidad']).has(normalizarTexto(rule.nombre)));
 
 export function summarizeThemes(rows: Row[], campo: string): MultipleSummary {
-    if (campo === 'areas_emergentes_importantes') {
-        const s = summarizeEmerging(rows), respondieron = s.total - s.sinRespuesta;
-        return { campo, titulo: fieldLabel(campo), fuente: 'Empleadores', base: s.total, respondieron,
-            sinRespuesta: s.sinRespuesta, noAplica: 0, sinClasificar: s.sinClasificar,
-            opciones: s.categorias.filter(c => c.cantidad > 0).map(c => ({ nombre: c.nombre, cantidad: c.cantidad, porcentaje: respondieron ? c.cantidad / respondieron * 100 : 0 })) };
+    if (!['areas_emergentes_importantes', 'herramientas_tecnologicas_demandadas'].includes(campo)) {
+        let respondieron = 0, sinClasificar = 0;
+        const counts = activeSkillThemeRules.map(() => 0);
+        for (const row of rows) {
+            const value = cleanString(object(row.respuestas_originales)[campo] ?? row[campo]);
+            if (!value) continue;
+            respondieron++;
+            const text = normalizarTexto(value);
+            let matched = false;
+            activeSkillThemeRules.forEach((rule, i) => { if (rule.pattern.test(text)) { counts[i]++; matched = true; } });
+            if (!matched) sinClasificar++;
+        }
+        return { campo, titulo: fieldLabel(campo), fuente: 'Empleadores', base: rows.length, respondieron, totalSelecciones: counts.reduce((a,b)=>a+b,0), sinRespuesta: rows.length-respondieron, noAplica:0, sinClasificar,
+            opciones: activeSkillThemeRules.map((r,i)=>({nombre:r.nombre,cantidad:counts[i],porcentaje:respondieron?counts[i]/respondieron*100:0})).filter(r=>r.cantidad>0) };
     }
-    let respondieron = 0, sinClasificar = 0;
-    const counts = themeRules.map(() => 0);
-    for (const row of rows) {
-        const value = cleanString(object(row.respuestas_originales)[campo] ?? row[campo]);
-        if (!value) continue;
-        respondieron++;
-        const text = normalizarTexto(value);
-        let matched = false;
-        themeRules.forEach((rule, i) => { if (rule.pattern.test(text)) { counts[i]++; matched = true; } });
-        if (!matched) sinClasificar++;
-    }
-    return {
-        campo, titulo: fieldLabel(campo), fuente: 'Empleadores', base: rows.length,
-        respondieron, sinRespuesta: rows.length - respondieron, noAplica: 0, sinClasificar,
-        opciones: themeRules.map((r, i) => ({ nombre: r.nombre, cantidad: counts[i], porcentaje: respondieron ? counts[i] / respondieron * 100 : 0 }))
-            .filter(r => r.cantidad > 0).sort((a, b) => b.cantidad - a.cantidad),
-    };
+    const field = campo as ThemeField;
+    const s = summarizeThemesForField(rows, field);
+    return { campo, titulo: fieldLabel(campo), fuente: 'Empleadores', base: s.total, respondieron: s.validas,
+        totalSelecciones: s.totalSelecciones, sinRespuesta: s.sinRespuesta, noAplica: s.invalidas, sinClasificar: s.sinCoincidencia,
+        interpretacion: s.interpretacion,
+        opciones: s.categorias.filter(c => c.cantidad > 0).map(c => ({ nombre: c.nombre, cantidad: c.cantidad, porcentaje: c.porcentaje })) };
 }
 
 const graduateItems = ['satisfaccion_global_carrera', 'concordancia_formacion_requerimientos', 'pertinencia_laboral_carrera'];
@@ -150,6 +225,10 @@ export function resumirCompetencias(titulados: Row[], empleadores: Row[], scope:
         perfilEmpleadores: employerRatings.filter(r => employerProfileItems.has(r.campo)),
         vinculacion: employerRatings.filter(r => !employerProfileItems.has(r.campo)),
         demanda: ['areas_emergentes_importantes', 'herramientas_tecnologicas_demandadas', 'habilidades_fundamentales'].map(field => summarizeThemes(empleadores, field)),
+        hallazgosI315: employerFindingFields.slice(0, 2).map(field => summarizeEmployerFinding(empleadores, field)),
+        habilidadesBlandas: summarizeThemes(empleadores, 'habilidades_fundamentales'),
+        consultaAutoevaluacion: summarizeEmployerFinding(empleadores, employerFindingFields[2]),
+        redEgresados: summarizeSelections(titulados, 'interes_red_contactos'),
     };
 }
 export type CompetencySummary = ReturnType<typeof resumirCompetencias>;

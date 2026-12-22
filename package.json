@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --test scripts/pruebas_unitarias_carga.cjs scripts/pruebas_unitarias_arcusur.cjs"
+    "test": "node --require ./scripts/cargar_configuracion_pruebas.cjs --test scripts/pruebas_unitarias_carga.cjs scripts/pruebas_unitarias_arcusur.cjs scripts/pruebas_unitarias_encuestas_c4.cjs",
+    "test:complementary": "node --require ./scripts/cargar_configuracion_pruebas.cjs --test scripts/pruebas_unitarias_acceso_administrador.cjs scripts/pruebas_unitarias_estadisticas_tablas.cjs scripts/pruebas_unitarias_migracion_base.cjs scripts/pruebas_unitarias_informe_multivariable.cjs scripts/pruebas_hallazgo_i3_14.cjs",
+    "local-survey:inspect": "node scripts/inspeccionar_prueba_local.cjs",
+    "local-survey:reset": "node scripts/reiniciar_prueba_local.cjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.7",
@@ -17,6 +20,7 @@
     "next": "16.3.8",
     "papaparse": "^5.7.0",
     "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "recharts": "^3.10.1",
