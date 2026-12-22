@@ -241,6 +241,14 @@ test('I3.10: resultados solicitados contra Excel original de titulados', { skip:
     ['Recursos propios',111], ['Beca parcial',5], ['Beca total',3],
   ]);
   assert.deepEqual(summary.distribucion.map(r=>r.porcentaje),[93.28,4.2,2.52]);
+  assert.deepEqual([summary.chi.filas,summary.chi.columnas,summary.chi.matriz,summary.chi.totalesFila,summary.chi.totalesColumna,summary.chi.total],[
+    ['Diplomado','Especialidad','Maestría','Doctorado'],
+    ['Beca parcial','Beca total','Recursos propios'],
+    [[2,1,77],[0,0,4],[3,2,27],[0,0,3]],
+    [80,4,32,3],[5,3,111],119,
+  ]);
+  assert.equal(summary.chi.estado,'frecuencias_bajas');
+  assert.equal(summary.chi.pValor,null);
 });
 
 test('I3.12: cargos múltiples respetan paréntesis, comas finales y deduplicación por empleador', () => {

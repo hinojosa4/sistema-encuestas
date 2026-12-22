@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { PGlite } = require('../tmp/sql-validation/node_modules/@electric-sql/pglite');
+const { PGlite } = require('@electric-sql/pglite');
 const sql = fs.readFileSync(path.join(__dirname, 'mejorar_base_datos.sql'), 'utf8') + '\n' +
   fs.readFileSync(path.join(__dirname, 'habilitar_carga_validada.sql'), 'utf8');
 

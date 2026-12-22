@@ -22,6 +22,8 @@ const readFirstSheet = (filename) => {
   return XLSX.utils.sheet_to_json(sheet, { defval: '' });
 };
 
+// Historical regression fixture: these assertions intentionally describe the
+// archived 148-row local copy, not the official 184-row C4 source files.
 const sourceFiles = fs.readdirSync('datos').filter((name) => name.startsWith('ENCUESTA') && name.endsWith('.xlsx'));
 const graduatesFile = sourceFiles.find((name) => name.includes('TITULADOS'));
 const employersFile = sourceFiles.find((name) => name.includes('EMPLEADORES'));

@@ -43,6 +43,11 @@ next-env.d.ts
 # Archivos de trabajo y encuestas originales con datos personales
 /tmp/
 /docs/
+!/docs/
+/docs/*
+!/docs/diagnostico_inicial_C4.md
+!/docs/verificacion_hallazgos_C4.md
+!/docs/arquitectura_formularios_C4.md
 /outputs/
 /output/
 /datos/

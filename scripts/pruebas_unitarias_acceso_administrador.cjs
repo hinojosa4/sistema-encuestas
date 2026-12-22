@@ -103,12 +103,24 @@ test('PostgreSQL: politicas, activacion, revocacion y borrado atomico con audito
     const migration=fs.readFileSync('scripts/configurar_acceso_administrador.sql','utf8');
     await db.exec(migration);
     await db.exec(migration);
-    const correction=fs.readFileSync('scripts/corregir_borrado_administrador.sql','utf8');
-    await db.exec(correction);
-    await db.exec(correction);
-    await db.exec(fs.readFileSync('scripts/diagnosticar_borrado_administrador.sql','utf8'));
-    await db.exec(fs.readFileSync('scripts/activar_administrador.sql','utf8'));
-    await db.exec(fs.readFileSync('scripts/activar_administrador.sql','utf8'));
+    // The three historical helper SQL files were removed in ce0d808. Their
+    // live responsibilities are covered by the current idempotent migration:
+    // it defines the filtered SECURITY DEFINER function and grants it only to
+    // authenticated; seed the synthetic administrator as the migration owner.
+    await db.query('INSERT INTO public.administradores_sistema(usuario_id,habilitado) VALUES ($1,true) ON CONFLICT(usuario_id) DO UPDATE SET habilitado=true',[admin]);
+    const functionInfo=(await db.query(`
+      SELECT p.prosecdef,
+        has_function_privilege('authenticated',p.oid,'EXECUTE') AS authenticated_exec,
+        has_function_privilege('anon',p.oid,'EXECUTE') AS anon_exec,
+        pg_get_functiondef(p.oid) AS definition
+      FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+      WHERE n.nspname='public' AND p.proname='vaciar_encuestas_administrador'
+    `)).rows[0];
+    assert.equal(functionInfo.prosecdef,true);
+    assert.equal(functionInfo.authenticated_exec,true);
+    assert.equal(functionInfo.anon_exec,false);
+    assert.match(functionInfo.definition,/DELETE FROM public\.encuesta_titulados WHERE id IS NOT NULL/);
+    assert.match(functionInfo.definition,/DELETE FROM public\.encuesta_empleadores WHERE id IS NOT NULL/);
     const policy=await db.query("SELECT policyname FROM pg_policies WHERE tablename='encuesta_titulados'");
     assert.equal(policy.rows.some(r=>r.policyname==='legado_abierto'),false);
     assert.equal((await db.query('SELECT count(*)::int n FROM public.encuesta_titulados')).rows[0].n,1);

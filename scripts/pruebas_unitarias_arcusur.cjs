@@ -67,18 +67,66 @@ test('Excel: colisiones reales de Metodologia y nombres largos, inválidos, dupl
   const sheet=opened.Sheets[opened.SheetNames.at(-1)]; assert.equal(sheet.A2.v,"'=secreto"); assert.equal(sheet.B2.v,0); assert.equal(sheet.C2,undefined);
   assert.ok(tableToCsv(r.tablas.at(-1)).startsWith('\ufeff')); assert.ok(tableToCsv(r.tablas.at(-1)).includes("'=secreto"));
 });
-test('fuentes reales: controles, cruces A–D, agregados privados y PDF/Excel del mismo reporte', {skip:!fs.existsSync('datos/empleadores-80-referencia.xlsx')}, async () => {
-  const gf=fs.readdirSync('datos').find(n=>n.startsWith('ENCUESTA DE'));
-  const g=pipeline.inspectRows(read('datos/'+gf),'encuesta_titulados').rows;
-  const inspection=pipeline.inspectRows(read('datos/empleadores-80-referencia.xlsx'),'encuesta_empleadores');
+const graduatesSource=process.env.I32_GRADUATES_XLSX;
+const employersSource=process.env.I312_EMPLOYERS_XLSX;
+test('fuentes reales: controles, cruces A–D, agregados privados y PDF/Excel del mismo reporte', {skip:!graduatesSource||!employersSource||!fs.existsSync(graduatesSource)||!fs.existsSync(employersSource)}, async () => {
+  const g=pipeline.inspectRows(read(graduatesSource),'encuesta_titulados').rows;
+  const inspection=pipeline.inspectRows(read(employersSource),'encuesta_empleadores');
   const e=inspection.rows;
   assert.equal(g.length,184); assert.equal(e.length,80); assert.equal(inspection.recognizedFields,31); assert.equal(inspection.exactDuplicates,0);
   const crosses=buildCrossAnalyses(g,e); const find=id=>crosses.find(c=>c.id===id).chi;
-  assert.equal(find('A').total,98); assert.equal(find('B').total,120); assert.equal(find('C').total,145); assert.equal(find('D').total,80);
+  // Crosses A–D use official originals. Reference counts/matrices were
+  // independently tabulated from the raw response fields (not from this module).
+  assert.deepEqual([find('A').filas,find('A').columnas,find('A').matriz,find('A').total],[
+    ['Diplomado','Posgrado superior'],['Recursos propios','Con beca'],[[77,3],[34,5]],119,
+  ]);
+  assert.deepEqual([find('B').filas,find('B').columnas,find('B').matriz,find('B').total],[
+    ['IA','Ingeniería de Software','Redes de Datos y Seguridad','Otras áreas'],['Más de 5 años','Hasta 5 años'],[[46,23],[10,26],[15,16],[9,6]],151,
+  ]);
+  assert.deepEqual([find('C').filas,find('C').columnas,find('C').matriz,find('C').total],[
+    ['Más de 5 años','Hasta 5 años'],['Sí','No'],[[69,27],[48,36]],180,
+  ]);
+  assert.deepEqual([find('D').filas,find('D').columnas,find('D').matriz,find('D').total],[
+    ['Público','Privado'],['Sí','No'],[[12,5],[54,9]],80,
+  ]);
+  near(find('A').esperadas[0][0],74.6218487394958); near(find('A').esperadas[1][1],2.6218487394957983);
+  near(find('A').chi2,3.4399511290136298); assert.equal(find('A').pValor,null); near(find('A').fisherP,0.11207426412599385);
+  near(find('B').chi2,14.926638522893636); near(find('B').pValor,0.0018804267754828352); assert.equal(find('B').fisherP,null);
+  near(find('C').chi2,4.273940345368919); near(find('C').pValor,0.03870108757194801); near(find('C').fisherP,0.04297127920131345);
+  near(find('D').chi2,2.1215759030885084); assert.equal(find('D').pValor,null); near(find('D').fisherP,0.16203178498185952);
   const d=find('D'); assert.deepEqual(d.matriz[d.filas.indexOf('Privado')], d.columnas[0]==='Sí'?[54,9]:[9,54]);
-  near(find('A').fisherP,0.10888588107006804,1e-10);
   const r={...buildReport(g,e,{scope:'todos',corte:5},'2026-10-29T12:00:00Z'),huella:'validacion-local-80'};
-  assert.equal(r.tablas.find(t=>t.nombre==='Cruces_Contrastes').filas.length,5);
+  const contrasts=r.tablas.find(t=>t.nombre==='Cruces_Contrastes');
+  assert.equal(contrasts.filas.length,6);
+  for (const [id,base,stat,pearson,fisher] of [
+    ['A',119,3.4399511290136298,null,0.11207426412599385],
+    ['B',151,14.926638522893636,0.0018804267754828352,null],
+    ['C',180,4.273940345368919,0.03870108757194801,0.04297127920131345],
+    ['D',80,2.1215759030885084,null,0.16203178498185952],
+  ]) {
+    const row=contrasts.filas.find(item=>item[0]===id); assert.equal(row[5],base); near(row[7],stat);
+    assert.equal(row[10],pearson); if(fisher===null) assert.equal(row[11],null); else near(row[11],fisher);
+  }
+  for (const [id,totalSurvey,observed] of [
+    ['A',184,[[77,3],[34,5]]],
+    ['B',184,[[46,23],[10,26],[15,16],[9,6]]],
+    ['C',184,[[69,27],[48,36]]],
+    ['D',80,[[12,5],[54,9]]],
+  ]) {
+    const cellTable=r.tablas.find(t=>t.nombre===`Cruce_${id}_Celdas`);
+    assert.ok(cellTable,`falta el detalle de celdas ${id}`);
+    const base=observed.flat().reduce((sum,value)=>sum+value,0);
+    const rowTotals=observed.map(row=>row.reduce((sum,value)=>sum+value,0));
+    const colTotals=observed[0].map((_,column)=>observed.reduce((sum,row)=>sum+row[column],0));
+    assert.equal(cellTable.filas.length,observed.length*observed[0].length);
+    cellTable.filas.forEach((cell,index)=>{
+      const i=Math.floor(index/observed[0].length),j=index%observed[0].length;
+      assert.equal(cell[2],observed[i][j]);
+      near(cell[3],rowTotals[i]*colTotals[j]/base);
+      near(cell[4],observed[i][j]/rowTotals[i]*100);
+      assert.deepEqual(cell.slice(5),[totalSurvey,base,totalSurvey-base]);
+    });
+  }
   assert.ok(!JSON.stringify(r).includes(e[0].nombre_empresa));
   const bytes=await academicReportToPdf(r); assert.equal(Buffer.from(bytes).subarray(0,5).toString(),'%PDF-');
   fs.mkdirSync('tmp/arcusur',{recursive:true}); fs.writeFileSync('tmp/arcusur/reporte-verificado.pdf',bytes);
