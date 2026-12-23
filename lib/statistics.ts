@@ -61,6 +61,137 @@ export function fisherExacta(matriz: number[][]): number | null {
     return Math.min(1, sum);
 }
 
+export type ExactTestResult = {
+    pValue: number | null;
+    method: 'fisher_freeman_halton_exact' | 'fisher_freeman_halton_monte_carlo' | 'not_computed';
+    reason: string;
+    enumeratedTables: number;
+    simulations: number | null;
+    seed: number | null;
+    standardError: number | null;
+    interval95: [number, number] | null;
+    observedProbability: number | null;
+};
+
+function validateMargins(matrix: number[][]) {
+    if (!Array.isArray(matrix) || matrix.length < 2 || matrix.some(row => !Array.isArray(row) || row.length !== matrix[0]?.length || row.length < 2 || row.some(value => !Number.isSafeInteger(value) || value < 0))) return null;
+    const rowTotals = matrix.map(row => row.reduce((sum, value) => sum + value, 0));
+    const columnTotals = matrix[0].map((_, column) => matrix.reduce((sum, row) => sum + row[column], 0));
+    const total = rowTotals.reduce((sum, value) => sum + value, 0);
+    if (!Number.isSafeInteger(total) || total <= 0 || rowTotals.some(total => total === 0) || columnTotals.some(total => total === 0)) return null;
+    return { rowTotals, columnTotals, total };
+}
+
+function logFactorials(n: number) {
+    const values = [0];
+    for (let i = 1; i <= n; i++) values[i] = values[i - 1] + Math.log(i);
+    return values;
+}
+
+function logTableProbability(matrix: number[][], rowTotals: number[], columnTotals: number[], logFact: number[]) {
+    let result = rowTotals.reduce((sum, value) => sum + logFact[value], 0) + columnTotals.reduce((sum, value) => sum + logFact[value], 0) - logFact[rowTotals.reduce((sum, value) => sum + value, 0)];
+    for (const row of matrix) for (const value of row) result -= logFact[value];
+    return result;
+}
+
+/** Fisher–Freeman–Halton two-sided test. Extremeness means probability <= observed probability. */
+export function fisherFreemanHaltonExact(matriz: number[][], maxTables = 1_000_000): ExactTestResult {
+    const margins = validateMargins(matriz);
+    if (!margins || !Number.isSafeInteger(maxTables) || maxTables < 1) return { pValue: null, method: 'not_computed', reason: 'Matriz inválida o márgenes nulos/insuficientes.', enumeratedTables: 0, simulations: null, seed: null, standardError: null, interval95: null, observedProbability: null };
+    const { rowTotals, columnTotals, total } = margins;
+    const logFact = logFactorials(total);
+    const observedLogProbability = logTableProbability(matriz, rowTotals, columnTotals, logFact);
+    const remainingColumns = [...columnTotals];
+    let enumeratedTables = 0;
+    let extremeProbability = 0;
+    let exceededLimit = false;
+    const table = rowTotals.map(() => columnTotals.map(() => 0));
+    const enumerateCompositions = (rowIndex: number, columnIndex: number, remaining: number, onComplete: () => void) => {
+        if (exceededLimit) return;
+        if (columnIndex === columnTotals.length - 1) {
+            if (remaining <= remainingColumns[columnIndex]) {
+                table[rowIndex][columnIndex] = remaining;
+                remainingColumns[columnIndex] -= remaining;
+                onComplete();
+                remainingColumns[columnIndex] += remaining;
+            }
+            return;
+        }
+        const max = Math.min(remaining, remainingColumns[columnIndex]);
+        for (let value = 0; value <= max && !exceededLimit; value++) {
+            table[rowIndex][columnIndex] = value;
+            remainingColumns[columnIndex] -= value;
+            enumerateCompositions(rowIndex, columnIndex + 1, remaining - value, onComplete);
+            remainingColumns[columnIndex] += value;
+        }
+    };
+    const enumerateRows = (rowIndex: number) => {
+        if (exceededLimit) return;
+        if (rowIndex === rowTotals.length - 1) {
+            if (remainingColumns.every(value => value >= 0)) {
+                if (remainingColumns.reduce((sum, value) => sum + value, 0) !== rowTotals[rowIndex]) return;
+                table[rowIndex] = [...remainingColumns];
+                enumeratedTables++;
+                if (enumeratedTables > maxTables) { exceededLimit = true; return; }
+                const logProbability = logTableProbability(table, rowTotals, columnTotals, logFact);
+                if (logProbability <= observedLogProbability + 1e-10) extremeProbability += Math.exp(logProbability);
+            }
+            return;
+        }
+        enumerateCompositions(rowIndex, 0, rowTotals[rowIndex], () => enumerateRows(rowIndex + 1));
+    };
+    enumerateRows(0);
+    if (exceededLimit) return { pValue: null, method: 'not_computed', reason: `La enumeración supera el límite configurado de ${maxTables.toLocaleString('en-US')} tablas.`, enumeratedTables: maxTables, simulations: null, seed: null, standardError: null, interval95: null, observedProbability: Math.exp(observedLogProbability) };
+    return { pValue: Math.min(1, extremeProbability), method: 'fisher_freeman_halton_exact', reason: 'Enumeración exhaustiva de tablas con márgenes fijos; bilateral por probabilidad de tabla igual o menor a la observada (tolerancia logarítmica 1e-10).', enumeratedTables, simulations: null, seed: null, standardError: null, interval95: null, observedProbability: Math.exp(observedLogProbability) };
+}
+
+/** Conditional Monte Carlo approximation with fixed margins and the same probability-ordering criterion. */
+export function fisherFreemanHaltonMonteCarlo(matriz: number[][], simulations = 100_000, seed = 20_261_223): ExactTestResult {
+    const margins = validateMargins(matriz);
+    if (!margins || !Number.isSafeInteger(simulations) || simulations < 1 || !Number.isSafeInteger(seed)) return { pValue: null, method: 'not_computed', reason: 'Matriz, simulaciones o semilla inválidas.', enumeratedTables: 0, simulations: null, seed: null, standardError: null, interval95: null, observedProbability: null };
+    const { rowTotals, columnTotals, total } = margins;
+    const logFact = logFactorials(total);
+    const observedLogProbability = logTableProbability(matriz, rowTotals, columnTotals, logFact);
+    let state = seed >>> 0 || 1;
+    const random = () => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return (state >>> 0) / 0x1_0000_0000; };
+    let extreme = 0;
+    for (let iteration = 0; iteration < simulations; iteration++) {
+        const remainingColumns = [...columnTotals];
+        const sampled = rowTotals.map(() => columnTotals.map(() => 0));
+        for (let row = 0; row < rowTotals.length - 1; row++) {
+            let remainingRow = rowTotals[row];
+            let remainingPopulation = remainingColumns.reduce((sum, value) => sum + value, 0);
+            for (let column = 0; column < columnTotals.length - 1; column++) {
+                const successes = remainingColumns[column];
+                const allocated = hypergeometricDraw(successes, remainingPopulation, remainingRow, random);
+                sampled[row][column] = allocated;
+                remainingColumns[column] -= allocated;
+                remainingRow -= allocated;
+                remainingPopulation -= successes;
+            }
+            sampled[row][columnTotals.length - 1] = remainingRow;
+            remainingColumns[columnTotals.length - 1] -= remainingRow;
+        }
+        sampled[rowTotals.length - 1] = [...remainingColumns];
+        if (logTableProbability(sampled, rowTotals, columnTotals, logFact) <= observedLogProbability + 1e-10) extreme++;
+    }
+    const pValue = (extreme + 1) / (simulations + 1);
+    const standardError = Math.sqrt(pValue * (1 - pValue) / simulations);
+    const z = 1.96, denominator = 1 + z * z / simulations;
+    const center = (pValue + z * z / (2 * simulations)) / denominator;
+    const half = z * Math.sqrt(pValue * (1 - pValue) / simulations + z * z / (4 * simulations * simulations)) / denominator;
+    return { pValue, method: 'fisher_freeman_halton_monte_carlo', reason: 'Monte Carlo condicional con márgenes fijos; bilateral por probabilidad de tabla igual o menor a la observada.', enumeratedTables: 0, simulations, seed, standardError, interval95: [Math.max(0, center - half), Math.min(1, center + half)], observedProbability: Math.exp(observedLogProbability) };
+}
+
+function hypergeometricDraw(successes: number, population: number, draws: number, random: () => number) {
+    let hits = 0, remainingSuccesses = successes, remainingPopulation = population;
+    for (let i = 0; i < draws; i++) {
+        if (random() < remainingSuccesses / remainingPopulation) { hits++; remainingSuccesses--; }
+        remainingPopulation--;
+    }
+    return hits;
+}
+
 // Concentracion descriptiva por conteos originales, sin sumar porcentajes redondeados.
 export function calcularConcentracion(categorias: { nombre: string; cantidad: number }[], umbral = 70) {
     const ordenadas = [...categorias].filter(c => Number.isFinite(c.cantidad) && c.cantidad > 0).sort((a, b) => b.cantidad - a.cantidad);
@@ -128,6 +259,7 @@ export type ChiSquareResult = {
     excluidos: number;
     celdasMenor5: number;
     minimaEsperada: number | null;
+    exactTest: ExactTestResult;
 };
 
 // Pearson sin correccion de Yates. Se conserva la tabla aunque no sea posible inferir.
@@ -135,12 +267,17 @@ export type ChiSquareResult = {
 // en tablas 2x2 se exige que todas sean >= 5.
 // https://itl.nist.gov/div898/software/dataplot/refman1/auxillar/chistest.htm
 export function calcularChiCuadrada(
-    datos: Array<{ varX: string; varY: string }>
+    datos: Array<{ varX: string; varY: string }>,
+    ordenFilas?: string[],
+    ordenColumnas?: string[],
+    allowMonteCarlo = false,
 ) : ChiSquareResult {
     const pares = datos.map(d => ({ varX: d.varX?.trim(), varY: d.varY?.trim() }))
         .filter(d => d.varX && d.varY);
-    const filas = [...new Set(pares.map(d => d.varX))];
-    const columnas = [...new Set(pares.map(d => d.varY))];
+    const observedRows = [...new Set(pares.map(d => d.varX))];
+    const observedColumns = [...new Set(pares.map(d => d.varY))];
+    const filas = ordenFilas ? ordenFilas.filter(value => observedRows.includes(value)) : observedRows;
+    const columnas = ordenColumnas ? ordenColumnas.filter(value => observedColumns.includes(value)) : observedColumns;
     const indiceFila = new Map(filas.map((v, i) => [v, i]));
     const indiceColumna = new Map(columnas.map((v, i) => [v, i]));
     const matriz = filas.map(() => columnas.map(() => 0));
@@ -158,6 +295,7 @@ export function calcularChiCuadrada(
         excluidos: datos.length - total, celdasMenor5, minimaEsperada,
         gradosLibertad: Math.max(0, filas.length - 1) * Math.max(0, columnas.length - 1),
         chi2: null, pValor: null, fisherP: null, vCramer: null, existeDependencia: null, estado: 'datos_insuficientes',
+        exactTest: { pValue: null, method: 'not_computed', reason: 'Tabla 2×2 reservada para la prueba exacta bilateral existente; o datos insuficientes.', enumeratedTables: 0, simulations: null, seed: null, standardError: null, interval95: null, observedProbability: null },
     };
     if (filas.length < 2 || columnas.length < 2) return base;
     const chi2 = matriz.reduce((sum, f, i) => sum + f.reduce((n, obs, j) =>
@@ -165,6 +303,12 @@ export function calcularChiCuadrada(
     base.chi2 = chi2;
     base.vCramer = Math.sqrt(chi2 / (total * Math.min(filas.length - 1, columnas.length - 1)));
     base.fisherP = fisherExacta(matriz);
+    if (filas.length > 2 || columnas.length > 2) {
+        base.exactTest = fisherFreemanHaltonExact(matriz);
+        if (allowMonteCarlo && base.exactTest.method === 'not_computed' && base.exactTest.reason.startsWith('La enumeración supera')) {
+            base.exactTest = fisherFreemanHaltonMonteCarlo(matriz);
+        }
+    }
     if (minimaEsperada! < 1 || celdasMenor5 / valoresEsperados.length > 0.2 ||
         (filas.length === 2 && columnas.length === 2 && celdasMenor5 > 0)) {
         return { ...base, estado: 'frecuencias_bajas' };

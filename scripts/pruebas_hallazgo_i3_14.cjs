@@ -19,6 +19,8 @@ test('I3.14: sinónimos, límites de palabras, varias tecnologías y deduplicaci
 test('I3.14: estados explícitos preservan respuestas sin tema e inválidas', () => {
   assert.equal(classifyTheme('').estado, 'sin_respuesta');
   assert.equal(classifyTheme('respuesta sin catálogo').estado, 'sin_coincidencia_tematica');
+  assert.equal(classifyTheme('N/A').estado, 'invalida');
+  assert.equal(classifyTheme('N/A').valida, false);
   assert.equal(classifyTheme('ll').estado, 'invalida');
   assert.equal(classifyTheme('no hay términos').estadoRevision, 'pendiente_revision');
   const reviewed = classifyTheme('respuesta sin catálogo', { original:'respuesta sin catálogo', etiquetas:['ia','ia'], nota:'revisión manual', revisado_por:'admin', revisado_utc:'2026-12-19T00:00:00Z' });

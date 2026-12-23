@@ -39,6 +39,7 @@ export type InstrumentoPublico = {
     numeroVersion: number;
     consentimientoVersion: string;
     definicion: DefinicionInstrumento;
+    demo?: boolean;
 };
 
 export type Levantamiento = {

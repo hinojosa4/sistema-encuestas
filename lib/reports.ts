@@ -55,7 +55,7 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
     const exported = exportCompetencies(hu4);
     const c = hu3.chi;
     const experienceStats = describirCuantitativa(g.map(r => r.anios_vida_profesional_normalizados));
-    const cruces = buildCrossAnalyses(g, e);
+    const cruces = buildCrossAnalyses(g, e, true);
     const emerging = summarizeThemesForField(e, 'areas_emergentes_importantes', customThemeCategories.filter(c=>c.campo==='areas_emergentes_importantes'));
     const requestedTools = summarizeThemesForField(e, 'herramientas_tecnologicas_demandadas', customThemeCategories.filter(c=>c.campo==='herramientas_tecnologicas_demandadas'));
     const employerRoles = summarizeEmployerRoles(e);
@@ -177,7 +177,12 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
         total: cross.totalEncuesta, base_valida: cross.chi.total, excluidos: cross.chi.excluidos,
         chi2: cross.chi.chi2, gl: cross.chi.gradosLibertad, estado_pearson: cross.chi.estado,
         p_pearson_valido: cross.chi.pValor, p_fisher_bilateral: cross.chi.fisherP,
-        metodo_preferido: cross.chi.estado === 'frecuencias_bajas' && cross.chi.fisherP !== null ? 'Fisher bilateral' : cross.chi.estado === 'calculada' ? 'Pearson' : 'Descripción; sin inferencia válida',
+        metodo_preferido: cross.chi.estado === 'frecuencias_bajas' && cross.chi.filas.length === 2 && cross.chi.columnas.length === 2 && cross.chi.fisherP !== null ? 'Fisher bilateral 2×2' : cross.chi.estado === 'frecuencias_bajas' && cross.chi.exactTest.pValue !== null ? cross.chi.exactTest.method === 'fisher_freeman_halton_exact' ? 'Fisher–Freeman–Halton exacto' : 'Fisher–Freeman–Halton Monte Carlo' : cross.chi.estado === 'calculada' ? 'Pearson' : 'Descripción; sin inferencia válida',
+        p_metodo_preferido: cross.chi.estado === 'frecuencias_bajas' && cross.chi.filas.length === 2 && cross.chi.columnas.length === 2 ? cross.chi.fisherP : cross.chi.estado === 'frecuencias_bajas' ? cross.chi.exactTest.pValue : cross.chi.pValor,
+        interpretacion_metodo: (cross.chi.estado === 'frecuencias_bajas' && cross.chi.filas.length === 2 && cross.chi.columnas.length === 2 ? cross.chi.fisherP : cross.chi.estado === 'frecuencias_bajas' ? cross.chi.exactTest.pValue : cross.chi.pValor) === null ? 'Sin inferencia válida' : (cross.chi.estado === 'frecuencias_bajas' && cross.chi.filas.length === 2 && cross.chi.columnas.length === 2 ? cross.chi.fisherP! : cross.chi.estado === 'frecuencias_bajas' ? cross.chi.exactTest.pValue! : cross.chi.pValor!) < cross.chi.alfa ? 'Evidencia estadística de asociación; no implica causalidad' : 'No se encontró evidencia suficiente de asociación; no demuestra independencia',
+        criterio_exactitud: cross.chi.exactTest.reason, tablas_enumeradas: cross.chi.exactTest.enumeratedTables,
+        simulaciones: cross.chi.exactTest.simulations, semilla: cross.chi.exactTest.seed,
+        error_estandar_monte_carlo: cross.chi.exactTest.standardError, intervalo_95_inferior: cross.chi.exactTest.interval95?.[0] ?? null, intervalo_95_superior: cross.chi.exactTest.interval95?.[1] ?? null,
         v_cramer: cross.chi.vCramer, esperadas_menor5: cross.chi.celdasMenor5, esperada_minima: cross.chi.minimaEsperada, alfa: cross.chi.alfa,
     }))));
     tables.push(table('Areas_Emergentes', 'Multietiqueta; porcentaje sobre total real de empleadores y sobre respuestas clasificables. No son organizaciones únicas.', emerging.categorias));
@@ -254,9 +259,9 @@ export function buildReport(rawGraduates: Row[], rawEmployers: Row[], params: Re
         base_participantes: curricularImprovements?.respondieron ?? 0,
         total_selecciones: curricularImprovements?.totalSelecciones ?? 0,
     })), ['aspecto','cantidad','porcentaje','base_participantes','total_selecciones']));
-    tables.push(table('Perfil_Remuneracion', 'Remuneración promedio mensual de titulados empleados en organizaciones (Tabla 22).', hu1.remuneracion, ['nombre','cantidad','porcentaje']));
-    tables.push(table('HU2_Lugares_Cursados', 'Institución donde cursó estudios de posgrado (Tabla 8).', hu2.lugaresCursados, ['nombre','cantidad','porcentaje']));
-    tables.push(table('HU2_Lugares_Preferidos', 'Organización educativa por la que optaría para futuros posgrados (Tabla 10).', hu2.lugaresPreferidos, ['nombre','cantidad','porcentaje']));
+    tables.push(table('Perfil_Remuneracion', 'Remuneración promedio mensual declarada por titulados empleados en organizaciones.', hu1.remuneracion, ['nombre','cantidad','porcentaje']));
+    tables.push(table('HU2_Lugares_Cursados', 'Institución donde cursó estudios de posgrado.', hu2.lugaresCursados, ['nombre','cantidad','porcentaje']));
+    tables.push(table('HU2_Lugares_Preferidos', 'Organización educativa por la que optaría para futuros posgrados.', hu2.lugaresPreferidos, ['nombre','cantidad','porcentaje']));
     const radarGroups = [
         { titulo: 'Perfil y competencias laborales', items: hu4.perfilEmpleadores.filter(r => ['confianza_carrera_formadora','consistencia_titulo_competencias','coherencia_perfil_desempeno','evidencia_competencias_laborales','valores_etica_responsabilidad'].includes(r.campo)) },
         { titulo: 'Vinculación institucional', items: hu4.vinculacion.filter(r => ['busqueda_talento_umss','vinculos_oportunidades_laborales','participacion_difusion_pasantias','consulta_retroalimentacion_plan','consulta_procesos_autoevaluacion'].includes(r.campo)) },

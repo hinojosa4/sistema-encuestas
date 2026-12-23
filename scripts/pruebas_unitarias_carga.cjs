@@ -63,7 +63,7 @@ test('egreso: valida años explícitos, calcula antigüedad y separa bases de oc
   const report=reports.buildReport(rows,[],{scope:'todos',corte:3},'2026-10-19T12:00:00.000Z');
   assert.equal(report.tablas.find(t=>t.nombre==='Egreso_Ocupacion').filas.length,2);
   const model=buildAcademicReport({...report,huella:'prueba-egreso'});
-  assert.ok(JSON.stringify(model).includes('Tabla 3a Ocupación actual por cohorte'));
+  assert.ok(JSON.stringify(model).includes('Ocupación actual por cohorte'));
 });
 
 test('I4.1/I4.2: orden de empleos, antigüedad categórica y metodología consolidada', () => {
@@ -358,7 +358,7 @@ test('I3.13: mejoras curriculares son dinámicas, usan porcentajes sobre partici
   assert.equal(categories.filas[0][categories.columnas.indexOf('porcentaje')],72.83);
   const pdfBlocks = buildResultsReport(report).sections.flatMap(section=>section.bloques);
   assert.ok(pdfBlocks.some(block=>block.tipo==='barras' && block.titulo.includes('Aspectos por mejorar')));
-  assert.ok(pdfBlocks.some(block=>block.tipo==='tabla' && block.titulo==='Tabla 12 Aspectos por mejorar'));
+  assert.ok(pdfBlocks.some(block=>block.tipo==='tabla' && block.titulo.endsWith('Aspectos por mejorar')));
 });
 
 test('I3.13: selección múltiple de mejoras elimina opciones vacías y duplicados por participante', () => {
@@ -559,8 +559,8 @@ test('HU5: informe academico conserva estructura, datos y limitaciones del produ
   assert.equal(model.sections.length,9);
   assert.ok(model.resumen.includes('148'));
   assert.deepEqual(UMSS_COLORS,{azul:'#003770',rojo:'#E30613',blanco:'#FFFFFF'});
-  const states=model.sections[6].bloques.find(b=>b.tipo==='tabla'&&b.titulo.startsWith('Tabla 13')).filas;
-  assert.ok(states.some(r=>r[0]==='Simulación de sistemas'&&r[1]==='Pendiente'));
+  const pending=model.sections.flatMap(s=>s.bloques).find(b=>b.tipo==='tabla'&&b.titulo.includes('Cumplimiento y pendientes')).filas;
+  assert.ok(pending.some(r=>r[0]==='Simulación de sistemas'&&r[1]==='Pendiente'));
   const bytes=await academicReportToPdf(report,fs.readFileSync('public/brand/escudo-umss.jpg'));
   const doc=await require('pdf-lib').PDFDocument.load(bytes);
   assert.ok(doc.getPageCount()>=9);
@@ -573,13 +573,13 @@ test('HU5: informe academico conserva estructura, datos y limitaciones del produ
 
 test('HU5: servicio lee ambas tablas paginadas sin mutaciones y falla sin reporte parcial', async () => {
   const calls=[];
-  const client={from(name){return{select(){return{order(){return{async range(from,to){calls.push([name,from,to]);return{data:[],error:null};}};}};}};}};
+  const client={from(name){return{select(){return{order(){return{or(){return this;},async range(from,to){calls.push([name,from,to]);return{data:[],error:null};}};}};}};}};
   const report=await generateReport(client,{scope:'experiencia',corte:3});
   assert.equal(calls.length,2);
   assert.equal(report.huella.length,64);
   const {huella,...content}=report;
   assert.equal(huella,await p.sha256(JSON.stringify(content)));
-  const denied={from(){return{select(){return{order(){return{async range(){return{data:null,error:{code:'42501'}};}};}};}};}};
+  const denied={from(){return{select(){return{order(){return{or(){return this;},async range(){return{data:null,error:{code:'42501'}};}};}};}};}};
   await assert.rejects(generateReport(denied,{scope:'todos',corte:3}));
 });
 
@@ -804,8 +804,11 @@ test('I3.2 e I3.5: resultados del Excel original (184 respuestas)', { skip: !aud
   const reportWithFingerprint = { ...report, huella: 'a'.repeat(64) };
   const academic = buildAcademicReport(reportWithFingerprint);
   const academicBlocks = academic.sections.flatMap(section => section.bloques);
-  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo === 'Tabla 3c Tiempo hasta el primer empleo relacionado'));
-  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo === 'Tabla 3e Cantidad de empleos desde la titulación'));
+  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo.endsWith('Tiempo hasta el primer empleo relacionado')));
+  const numberedTables = academicBlocks.filter(block => block.tipo === 'tabla').map(block => block.titulo.match(/^Tabla (\d+)\./)?.[1]);
+  assert.equal(numberedTables.every(Boolean), true);
+  assert.equal(new Set(numberedTables).size, numberedTables.length, 'la numeración propia del PDF debe ser única');
+  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo.endsWith('Cantidad de empleos desde la titulación')));
   assert.match(academicBlocks.filter(block => block.tipo === 'texto').map(block => block.texto).join(' '), /39; 29,10%/);
   const unemploymentText = academicBlocks.filter(block => block.tipo === 'texto').map(block => block.texto).join(' ');
   assert.match(unemploymentText, /2,74 meses/);
@@ -814,8 +817,8 @@ test('I3.2 e I3.5: resultados del Excel original (184 respuestas)', { skip: !aud
   for (const tableName of ['HU1_Negocio_Resumen', 'HU1_Negocio_Origen', 'HU1_Negocio_Entregable', 'HU1_Negocio_Financiamiento', 'HU1_Negocio_Satisfaccion']) {
     assert.ok(report.tablas.some(table => table.nombre === tableName), `falta exportar ${tableName}`);
   }
-  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo === 'Tabla 13a Origen del emprendimiento'));
-  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo === 'Tabla 13d Satisfacción del negocio'));
+  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo.endsWith('Origen del emprendimiento')));
+  assert.ok(academicBlocks.some(block => block.tipo === 'tabla' && block.titulo.endsWith('Satisfacción del negocio')));
   const pdfModel = buildResultsReport(reportWithFingerprint);
   const pdfBlocks = pdfModel.sections.flatMap(section => section.bloques);
   assert.ok(pdfBlocks.some(block => block.tipo === 'tabla' && block.titulo.includes('Estadisticos de desempleo acumulado')));

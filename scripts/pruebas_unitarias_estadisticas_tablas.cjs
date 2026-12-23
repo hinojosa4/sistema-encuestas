@@ -74,7 +74,8 @@ test('tablas analíticas: datos reales, matriz de financiamiento y cruces', { sk
   }
 
   assert.equal(table('HU3_Matriz_observadas').filas.at(-1).at(-1), 98);
-  assert.equal(table('Cruces_Contrastes').filas.length, 6);
+  assert.equal(table('Cruces_Contrastes').filas.length, 7);
+  assert.ok(table('Cruces_Contrastes').filas.some((row) => row.includes('A_original')));
   assert.ok(table('HU4_Estadisticos').filas.length > 0);
 });
 

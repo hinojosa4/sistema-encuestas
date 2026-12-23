@@ -1,0 +1,17 @@
+{
+  "responsableInstitucional": "",
+  "finalidadTratamiento": "",
+  "periodoConservacion": "",
+  "contactoInstitucional": "",
+  "textoConsentimiento": "",
+  "versionConsentimiento": "",
+  "validacionAcademica": {
+    "completada": false,
+    "preguntasPendientesTitulados": [
+      "nivel_posgrado_deseado",
+      "financiamiento_posgrado_futuro",
+      "interes_credito_educativo"
+    ],
+    "preguntasPendientesEmpleadores": []
+  }
+}

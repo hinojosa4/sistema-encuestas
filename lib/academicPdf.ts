@@ -61,7 +61,7 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
     for(const line of wrap(model.titulo,CW,23,bold)){center(cover,line,cy,23,bold,BLUE);cy-=29;}
     cy-=10;
     for(const line of wrap(model.subtitulo,CW-10,12)){center(cover,line,cy,12);cy-=18;}
-    center(cover,'Taller de Simulación',cy-36,12,bold);
+    center(cover,'Informe académico',cy-36,12,bold);
     center(cover,'Cochabamba Bolivia',140,11);
     center(cover,`Fecha de generación: ${new Date(report.generadoUTC).toLocaleDateString('es-BO',{timeZone:'America/La_Paz',day:'numeric',month:'long',year:'numeric'})}`,121,11);
     center(cover,'Anexo de resultados para el informe del equipo',92,10,bold,RED);
@@ -95,7 +95,7 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
             row.forEach((v,i)=>{
                 let fill=header?BLUE:index%2?LIGHT:rgb(1,1,1),color=header?rgb(1,1,1):INK;
                 // In the observed cross-table use the institutional blue scale by row.
-                if(!header && block.titulo.startsWith('Tabla 11') && index<block.filas.length-1 && i>0 && i<row.length-1){
+                if(!header && block.titulo.includes('Cruce de nivel cursado y financiamiento utilizado') && index<block.filas.length-1 && i>0 && i<row.length-1){
                     const total=Number(row[row.length-1]),ratio=total?Number(v)/total:0;
                     fill=ratio>=.7?BLUE:ratio>=.3?rgb(.65,.76,.87):ratio>0?LIGHT:rgb(.96,.96,.96);color=ratio>=.7?rgb(1,1,1):INK;
                 }

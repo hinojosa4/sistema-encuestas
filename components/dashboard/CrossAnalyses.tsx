@@ -1,16 +1,34 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CrossAnalysis } from '@/lib/crossAnalysis';
+import type { ExactTestResult } from '@/lib/statistics';
 import { percentLabel } from './AnalyticsUI';
 
 const number = (v: number | null) => v === null ? 'No disponible' : v.toLocaleString('es-BO', { maximumFractionDigits: 6 });
 export function CrossAnalyses({ analyses }: { analyses: CrossAnalysis[] }) {
     const [id, setId] = useState('A');
+    const [monteCarlo, setMonteCarlo] = useState<{ id: string; result: ExactTestResult } | null>(null);
     const item = analyses.find(a => a.id === id) ?? analyses[0];
-    if (!item) return null;
-    const c = item.chi;
-    const useFisher = c.estado === 'frecuencias_bajas' && c.fisherP !== null;
-    const p = useFisher ? c.fisherP : c.pValor;
+    const c = item?.chi;
+    const monteCarloPending = Boolean(c && c.exactTest.method === 'not_computed' && c.exactTest.reason.startsWith('La enumeración supera'));
+    const selectedId = item?.id;
+    const matrixKey = c ? JSON.stringify(c.matriz) : '';
+    const exactMethod = c?.exactTest.method;
+    const exactReason = c?.exactTest.reason;
+    useEffect(() => {
+        if (!selectedId || !matrixKey || !monteCarloPending || typeof Worker === 'undefined') return;
+        const worker = new Worker(new URL('../../workers/fisherMonteCarlo.worker.ts', import.meta.url));
+        worker.onmessage = event => setMonteCarlo({ id: selectedId, result: event.data as ExactTestResult });
+        worker.onerror = () => worker.terminate();
+        worker.postMessage({ matrix: JSON.parse(matrixKey) as number[][], simulations: 100_000, seed: 20_261_223 });
+        return () => worker.terminate();
+    }, [exactMethod, exactReason, matrixKey, monteCarloPending, selectedId]);
+    if (!item || !c) return null;
+    const exact = monteCarlo?.id === item.id ? monteCarlo.result : c.exactTest;
+    const useFisher = c.estado === 'frecuencias_bajas' && c.fisherP !== null && c.filas.length === 2 && c.columnas.length === 2;
+    const useRxCExact = c.estado === 'frecuencias_bajas' && exact.pValue !== null;
+    const p = useFisher ? c.fisherP : useRxCExact ? exact.pValue : c.pValor;
+    const method = monteCarloPending && !useRxCExact ? 'Fisher–Freeman–Halton Monte Carlo (calculando)' : useFisher ? 'Fisher bilateral 2×2' : useRxCExact ? exact.method === 'fisher_freeman_halton_exact' ? 'Fisher–Freeman–Halton exacto' : 'Fisher–Freeman–Halton Monte Carlo' : c.pValor !== null ? 'Chi-cuadrado de Pearson' : 'Sin inferencia válida';
     return <article className="space-y-4 rounded-2xl border border-slate-200 bg-white p-5 sm:p-6">
         <h3 className="text-xl font-semibold text-slate-900">Comparaciones entre respuestas</h3>
         <label className="block text-sm font-medium">Selecciona un cruce
@@ -54,8 +72,10 @@ export function CrossAnalyses({ analyses }: { analyses: CrossAnalysis[] }) {
             </div>
         </>}
         <p className="text-sm">χ² de Pearson sin Yates: {number(c.chi2)} · gl: {c.gradosLibertad} · V de Cramér: {number(c.vCramer)}.</p>
-        <p className="text-sm">Mínima esperada: {number(c.minimaEsperada)} · Celdas con esperada &lt; 5: {c.celdasMenor5} · Estado de Pearson: {c.estado}.</p>
-        <p className="text-sm">p de Pearson válido: {number(c.pValor)} · Fisher bilateral (solo 2×2): {number(c.fisherP)}.</p>
-        <p className={`rounded-lg border-l-4 p-4 text-sm leading-relaxed ${p === null ? 'border-amber-700 bg-amber-100 text-amber-950' : 'border-umss-azul bg-blue-50 text-slate-900'}`}>{p === null ? 'Sin inferencia válida con los métodos disponibles. Se conserva la descripción.' : `${useFisher ? 'Fisher bilateral' : 'Pearson'}: p = ${number(p)}. Con α = ${c.alfa}, ${p < c.alfa ? 'hay evidencia exploratoria de asociación' : 'no hay evidencia suficiente de asociación'}.`} No demuestra causalidad ni representatividad; no rechazar H₀ no demuestra independencia.</p>
+        <p className="text-sm">Mínima esperada: {number(c.minimaEsperada)} · Celdas con esperada &lt; 5: {c.celdasMenor5} de {c.filas.length * c.columnas.length} ({number(c.filas.length * c.columnas.length ? c.celdasMenor5 / (c.filas.length * c.columnas.length) * 100 : 0)}%) · Estado de Pearson: {c.estado}.</p>
+        <p className="text-sm">Método seleccionado: {method} · p de Pearson: {number(c.pValor)} · Fisher bilateral 2×2: {number(c.fisherP)}.</p>
+        {useRxCExact && <p className="text-sm">{exact.reason} {exact.method === 'fisher_freeman_halton_exact' ? `Tablas enumeradas: ${exact.enumeratedTables.toLocaleString('es-BO')}.` : `Simulaciones: ${exact.simulations?.toLocaleString('es-BO')}; semilla: ${exact.seed}; error estándar: ${number(exact.standardError)}; IC 95%: ${exact.interval95?.map(value => number(value)).join('–')}.`}</p>}
+        {monteCarloPending && !useRxCExact && <p className="text-sm" role="status">El cálculo exacto superó el límite de enumeración; se está estimando el resultado condicional en segundo plano (100.000 simulaciones).</p>}
+        <p className={`rounded-lg border-l-4 p-4 text-sm leading-relaxed ${p === null ? 'border-amber-700 bg-amber-100 text-amber-950' : 'border-umss-azul bg-blue-50 text-slate-900'}`}>{p === null ? 'Sin inferencia válida con los métodos disponibles. Se conserva la descripción.' : `${method}: p = ${number(p)}. Con α = ${c.alfa}, ${p < c.alfa ? 'hay evidencia estadística de asociación' : 'no se encontró evidencia estadística suficiente de asociación'}.`} No demuestra causalidad ni representatividad; no rechazar H₀ no demuestra independencia.</p>
     </article>;
 }

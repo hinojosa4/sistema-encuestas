@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "node --require ./scripts/cargar_configuracion_pruebas.cjs --test scripts/pruebas_unitarias_carga.cjs scripts/pruebas_unitarias_arcusur.cjs scripts/pruebas_unitarias_encuestas_c4.cjs",
+    "test": "node --require ./scripts/cargar_configuracion_pruebas.cjs --test scripts/pruebas_unitarias_carga.cjs scripts/pruebas_unitarias_arcusur.cjs scripts/pruebas_unitarias_encuestas_c4.cjs scripts/pruebas_unitarias_i4_12.cjs scripts/pruebas_unitarias_http_body.cjs",
     "test:complementary": "node --require ./scripts/cargar_configuracion_pruebas.cjs --test scripts/pruebas_unitarias_acceso_administrador.cjs scripts/pruebas_unitarias_estadisticas_tablas.cjs scripts/pruebas_unitarias_migracion_base.cjs scripts/pruebas_unitarias_informe_multivariable.cjs scripts/pruebas_hallazgo_i3_14.cjs",
     "local-survey:inspect": "node scripts/inspeccionar_prueba_local.cjs",
     "local-survey:reset": "node scripts/reiniciar_prueba_local.cjs"
