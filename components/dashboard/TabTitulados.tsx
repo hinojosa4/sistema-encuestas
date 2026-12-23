@@ -73,18 +73,18 @@ export function TabTitulados({ summary: s, relations, reportProfiles }: { summar
             <div className="grid gap-5 lg:grid-cols-3">
                 <Distribution
                     title="Nivel de posgrado cursado o en curso"
-                    description={`${levelsTotal} respuestas con un nivel reconocido (Tabla 7 del informe).`}
+                    description={`${levelsTotal} respuestas con un nivel cursado o en curso reconocido.`}
                     data={levels}
                     tone="teal"
                 />
                 <Distribution
                     title="Institución donde cursó posgrado"
-                    description={`Base: ${lugaresCursadosTotal} titulados con formación cursada (Tabla 8 del informe).`}
+                    description={`Base: ${lugaresCursadosTotal} titulados con formación cursada.`}
                     data={s.lugaresCursados}
                 />
                 <Distribution
                     title="Organización preferida para posgrado"
-                    description={`Base: ${lugaresPreferidosTotal} titulados interesados en posgrado (Tabla 10 del informe).`}
+                    description={`Base: ${lugaresPreferidosTotal} titulados interesados en posgrado.`}
                     data={s.lugaresPreferidos}
                     tone="teal"
                 />

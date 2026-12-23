@@ -273,13 +273,13 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
             <div className="grid gap-5 lg:grid-cols-2">
                 <Distribution
                     title="Tipo de organización"
-                    description="Distribución entre organizaciones públicas y privadas (Tabla 12 del informe)."
+                    description="Distribución entre organizaciones públicas y privadas."
                     data={tipoOrg}
                     tone="blue"
                 />
                 <Distribution
                     title="Tamaño de la organización"
-                    description="Clasificación por número de dependientes o funcionarios (Tabla 13 del informe)."
+                    description="Clasificación por número de dependientes o funcionarios."
                     data={tamanoOrg}
                     tone="teal"
                 />
@@ -295,7 +295,7 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
                 </section>
                 <Distribution
                     title="Contratación de ingenieros en los últimos 5 años"
-                    description="Histórico de incorporación laboral efectiva de titulados de la carrera (Tabla 15 del informe)."
+                    description="Histórico de incorporación laboral efectiva de titulados de la carrera."
                     data={contratacionHistorica}
                     tone="teal"
                 />
@@ -304,19 +304,19 @@ function EmployerOrganizationsProfile({ rows }: { rows: Row[] }) {
             <div className="grid gap-5 lg:grid-cols-3">
                 <Distribution
                     title="Probabilidad de contratación futura"
-                    description="Proyección de incorporación en los próximos años (Tabla 16 del informe)."
+                    description="Proyección de incorporación en los próximos años."
                     data={probabilidadFutura}
                     tone="blue"
                 />
                 <Distribution
                     title="Nivel de formación demandado"
-                    description="Grado académico requerido por las organizaciones (Tabla 17 del informe)."
+                    description="Grado académico requerido por las organizaciones."
                     data={nivelDemandado}
                     tone="teal"
                 />
                 <Distribution
                     title="Medios de convocatoria y selección"
-                    description="Canales prioritarios de reclutamiento de talento (Tabla 18 del informe)."
+                    description="Canales prioritarios de reclutamiento de talento."
                     data={medioConvocatoria}
                     tone="blue"
                 />

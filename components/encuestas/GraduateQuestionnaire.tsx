@@ -28,13 +28,15 @@ function displayAnswer(question: PreguntaInstrumento, value: unknown): string {
     return value === undefined || value === '' ? 'Sin respuesta' : String(value);
 }
 
-export default function GraduateQuestionnaire({ definition }: { definition: DefinicionInstrumento }) {
+export default function GraduateQuestionnaire({ definition, codigoPublico, demo = false }: { definition: DefinicionInstrumento; codigoPublico: string; demo?: boolean }) {
     const router = useRouter();
     const [answers, setAnswers] = useState<Record<string, unknown>>({});
     const [step, setStep] = useState(0);
     const [review, setReview] = useState(false);
-    const [finished, setFinished] = useState(false);
     const [submitError, setSubmitError] = useState('');
+    const [submitting, setSubmitting] = useState(false);
+    const [saved, setSaved] = useState(false);
+    const [submissionId, setSubmissionId] = useState('');
     const sections: Section[] = definition.poblacion === 'encuesta_empleadores' ? employerDemoSections.map(section => ({ title: section.title, fields: section.fields })) : graduateSections;
     const title = definition.poblacion === 'encuesta_empleadores' ? 'Encuesta a empleadores' : 'Encuesta a titulados';
     const byField = useMemo(() => new Map(definition.preguntas.map(question => [question.campo, question])), [definition]);
@@ -55,14 +57,27 @@ export default function GraduateQuestionnaire({ definition }: { definition: Defi
         for (const question of definition.preguntas) if (!questionApplies(question, next)) delete next[question.campo];
         return next;
     });
-    const finishSurvey = () => {
+    const finishSurvey = async () => {
+        if (submitting) return;
+        if (demo) { setSubmitError('Modo demostrativo: no se enviaron ni almacenaron respuestas.'); return; }
         const validation = validateSubmission(definition, { respuestas: answers });
         if (!validation.ok) { setSubmitError(validation.issues[0]?.mensaje ?? 'Revise las respuestas antes de finalizar.'); return; }
-        setAnswers({});
+        setSubmitting(true);
         setSubmitError('');
-        setReview(false);
-        setStep(0);
-        setFinished(true);
+        const id = submissionId || crypto.randomUUID();
+        setSubmissionId(id);
+        try {
+            const response = await fetch(`/api/encuestas/${encodeURIComponent(codigoPublico)}`, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ submissionId: id, consentimiento: { aceptado: true, version: definition.consentimientoVersion }, respuestas: validation.respuestas }),
+            });
+            const result = await response.json() as { error?: string; stored?: boolean };
+            if (!response.ok || result.stored !== true) throw new Error(result.error || 'No se confirmó el almacenamiento. Puede reintentar.');
+            setAnswers({});
+            setSaved(true);
+        } catch (error) {
+            setSubmitError(error instanceof Error ? error.message : 'No se pudo enviar. Sus respuestas se conservaron; puede reintentar.');
+        } finally { setSubmitting(false); }
     };
 
     const renderQuestion = (question: PreguntaInstrumento, index: number) => {
@@ -94,8 +109,8 @@ export default function GraduateQuestionnaire({ definition }: { definition: Defi
         </fieldset>;
     };
 
-    if (finished) return <section role="status" className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-emerald-200 bg-white p-7 text-center shadow-sm"><h2 className="text-2xl font-bold text-umss-azul">Encuesta finalizada.</h2><p className="text-lg text-slate-800">Gracias por su participación.</p><p className="text-sm text-slate-600">Las respuestas no se almacenaron.</p><button type="button" onClick={() => router.push('/encuestas')} className="inline-flex min-h-11 items-center rounded-lg bg-umss-azul px-5 font-semibold text-white">Finalizar</button></section>;
-    if (review) return <section className="space-y-5"><h2 className="text-2xl font-bold text-umss-azul">Revisar respuestas</h2>{pages.map((section, sectionIndex) => <div key={section.title} className="rounded-lg border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{section.title}</h3><button className="text-sm font-medium text-umss-azul underline" onClick={() => { setStep(sectionIndex); setReview(false); }}>Editar esta sección</button></div><dl className="mt-2 space-y-2">{section.questions.filter(question => answers[question.campo] !== undefined && answers[question.campo] !== '').map(question => <div key={question.campo}><dt className="text-sm font-medium">{question.etiqueta}</dt><dd className="text-sm text-slate-600">{displayAnswer(question, answers[question.campo])}</dd></div>)}</dl></div>)}{submitError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{submitError}</p>}<div className="flex flex-wrap gap-3"><button className="min-h-11 rounded-lg border px-4 py-2" onClick={() => setReview(false)}>Editar respuestas</button><button className="min-h-11 rounded-lg bg-umss-azul px-5 py-2 font-semibold text-white" onClick={finishSurvey}>Finalizar encuesta</button></div></section>;
+    if (saved) return <section role="status" className="mx-auto max-w-2xl space-y-3 rounded-2xl border border-emerald-200 bg-white p-7 text-center shadow-sm"><h2 className="text-2xl font-bold text-umss-azul">Encuesta registrada correctamente</h2><p className="text-lg text-slate-800">Gracias por su participación.</p><p className="text-sm text-slate-600">El sistema confirmó el almacenamiento de su respuesta.</p><button type="button" onClick={() => router.push('/encuestas')} className="inline-flex min-h-11 items-center rounded-lg bg-umss-azul px-5 font-semibold text-white">Finalizar</button></section>;
+    if (review) return <section className="space-y-5"><h2 className="text-2xl font-bold text-umss-azul">Revisar respuestas</h2>{pages.map((section, sectionIndex) => <div key={section.title} className="rounded-lg border border-slate-200 p-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="font-semibold">{section.title}</h3><button disabled={submitting} className="text-sm font-medium text-umss-azul underline disabled:opacity-50" onClick={() => { setStep(sectionIndex); setReview(false); }}>Editar esta sección</button></div><dl className="mt-2 space-y-2">{section.questions.filter(question => answers[question.campo] !== undefined && answers[question.campo] !== '').map(question => <div key={question.campo}><dt className="text-sm font-medium">{question.etiqueta}</dt><dd className="text-sm text-slate-600">{displayAnswer(question, answers[question.campo])}</dd></div>)}</dl></div>)}{demo && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Modo demostrativo: no se almacenarán respuestas.</p>}{submitError && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-800">{submitError}</p>}<div className="flex flex-wrap gap-3"><button disabled={submitting} className="min-h-11 rounded-lg border px-4 py-2 disabled:opacity-50" onClick={() => setReview(false)}>Editar respuestas</button>{!demo && <button disabled={submitting} className="min-h-11 rounded-lg bg-umss-azul px-5 py-2 font-semibold text-white disabled:opacity-50" onClick={() => void finishSurvey()}>{submitting ? 'Enviando encuesta…' : submitError ? 'Reintentar envío' : 'Enviar encuesta'}</button>}</div></section>;
     const pageIndex = Math.min(step, pages.length - 1);
     const page = pages[pageIndex];
     if (!page) return <p>No hay preguntas disponibles en esta versión.</p>;

@@ -13,8 +13,8 @@ export class DuplicateSubmissionConflict extends Error {
 }
 
 export class SurveySubmissionError extends Error {
-    constructor(readonly kind: 'invalid' | 'consent' | 'closed' | 'storage') {
-        super(kind === 'consent' ? 'El consentimiento vigente no coincide.' : kind === 'closed' ? 'El levantamiento está cerrado.' : kind === 'invalid' ? 'El envío no cumple las reglas del instrumento.' : 'No se pudo guardar el envío.');
+    constructor(readonly kind: 'invalid' | 'consent' | 'closed' | 'storage' | 'rate_limited') {
+        super(kind === 'consent' ? 'El consentimiento vigente no coincide.' : kind === 'closed' ? 'El levantamiento está cerrado.' : kind === 'invalid' ? 'El envío no cumple las reglas del instrumento.' : kind === 'rate_limited' ? 'Se alcanzó el límite temporal de envíos. Intente más tarde.' : 'No se pudo guardar el envío.');
     }
 }
 
@@ -34,14 +34,16 @@ export async function obtenerInstrumentoPublico(client: SurveyRpcClient, codigoP
     };
 }
 
-export async function registrarRespuestaPublica(client: SurveyRpcClient, input: EnvioWeb) {
+export async function registrarRespuestaPublica(client: SurveyRpcClient, input: EnvioWeb, gateway: { gatewayTokenHash: string; ipHash: string }) {
     const instrument = await obtenerInstrumentoPublico(client, input.codigoPublico);
     if (!instrument) throw new Error('La encuesta no está disponible.');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(input.submissionId)) throw new SurveySubmissionError('invalid');
     if (!validateConsent(instrument.definicion, input.consentimiento)) throw new SurveySubmissionError('consent');
     const validation = validateSubmission(instrument.definicion, { respuestas: input.respuestas });
     if (!validation.ok) return { ok: false as const, issues: validation.issues };
-    const { data, error } = await client.rpc('registrar_respuesta_encuesta_publica', {
+    const { data, error } = await client.rpc('registrar_respuesta_encuesta_gateway', {
+        p_gateway_token_hash: gateway.gatewayTokenHash,
+        p_ip_hash: gateway.ipHash,
         p_codigo_publico: input.codigoPublico,
         p_submission_id: input.submissionId,
         p_consent_version: input.consentimiento.version,
@@ -49,6 +51,7 @@ export async function registrarRespuestaPublica(client: SurveyRpcClient, input: 
         p_answers: validation.respuestas,
     });
     if (error?.code === '23505') throw new DuplicateSubmissionConflict();
+    if (error?.code === '53300') throw new SurveySubmissionError('rate_limited');
     if (error?.code === '55000') throw new SurveySubmissionError('closed');
     if (error?.code === '22023') throw new SurveySubmissionError('consent');
     if (error) throw new SurveySubmissionError('storage');

@@ -28,7 +28,7 @@ const overrideFor = (row: Row, field: ThemeField) => (field === 'areas_emergente
 
 export function classifyTheme(original: string, override?: ThemeOverride | null) {
     const hasResponse = !!original.trim(), text = normalizarTexto(original), labels: string[] = [];
-    const invalidReason = hasResponse && /^(ll|h|g|n\/a|na|no aplica|respuesta invalida)$/.test(text) ? `Respuesta sin contenido interpretable: «${original.trim()}»` : '';
+    const invalidReason = hasResponse && /^(ll|h|g|n\s*a|na|no aplica|respuesta invalida)$/.test(text) ? `Respuesta sin contenido interpretable: «${original.trim()}»` : '';
     const noResponse = !hasResponse;
     const clauses = original.split(/[;,\n!?]|(?<!\d)[.](?!\d)/).map(normalizarTexto);
     for (const rule of common) {

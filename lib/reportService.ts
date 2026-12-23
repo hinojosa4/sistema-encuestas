@@ -7,8 +7,8 @@ import { dashboardAnalysisColumns, dashboardSurveyDto } from './dashboardSurveyD
 export async function generateReport(client: SupabaseClient, params: ReportParameters) {
     // Se usa la sesión/RLS del solicitante. Nunca una clave de servicio.
     const [t, e, themes] = await Promise.all([
-        readAllRows(client, 'encuesta_titulados', dashboardAnalysisColumns('encuesta_titulados')),
-        readAllRows(client, 'encuesta_empleadores', dashboardAnalysisColumns('encuesta_empleadores')),
+        readAllRows(client, 'encuesta_titulados', dashboardAnalysisColumns('encuesta_titulados'), [], true),
+        readAllRows(client, 'encuesta_empleadores', dashboardAnalysisColumns('encuesta_empleadores'), [], true),
         client.from('categorias_temas_empleadores').select('id,nombre,campo'),
     ]);
     const custom = themes.error ? [] : (themes.data ?? []) as {id:string;nombre:string;campo:'areas_emergentes_importantes'|'herramientas_tecnologicas_demandadas'}[];

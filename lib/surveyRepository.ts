@@ -12,7 +12,7 @@ function missingOptionalColumn(error: unknown, candidates: Iterable<string>) {
         new RegExp(`(^|[^a-z0-9_])${column}([^a-z0-9_]|$)`, 'i').test(description)) ?? null;
 }
 
-export async function readAllRows(client: SupabaseClient, table: SurveyType, columns = '*', optionalColumns: readonly string[] = []): Promise<Row[]> {
+export async function readAllRows(client: SupabaseClient, table: SurveyType, columns = '*', optionalColumns: readonly string[] = [], historicalOnly = false): Promise<Row[]> {
     let requested = columns.split(',').map(column => column.trim()).filter(Boolean);
     const optional = new Set(optionalColumns);
     for (;;) {
@@ -20,7 +20,10 @@ export async function readAllRows(client: SupabaseClient, table: SurveyType, col
         const size = 1000;
         try {
             for (let from = 0; ; from += size) {
-                const { data, error } = await client.from(table).select(requested.join(',')).order('id').range(from, from + size - 1);
+                let query = client.from(table).select(requested.join(',')).order('id');
+                if (historicalOnly) query = query.or('source_kind.is.null,source_kind.eq.excel_importado');
+                const pagedQuery = query.range(from, from + size - 1);
+                const { data, error } = await pagedQuery;
                 if (error) throw error;
                 const page = (data ?? []) as unknown as Row[];
                 rows.push(...page);

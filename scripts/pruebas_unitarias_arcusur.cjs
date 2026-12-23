@@ -9,11 +9,16 @@ require.extensions['.ts'] = (m, f) => m._compile(ts.transpileModule(fs.readFileS
 }).outputText, f);
 const stats = require('../lib/statistics.ts');
 const pipeline = require('../lib/importPipeline.ts');
+const { codigoOrdinal, normalizarTexto } = require('../lib/dataMappers.ts');
 const { buildCrossAnalyses } = require('../lib/crossAnalysis.ts');
 const { classifyEmerging, summarizeEmerging } = require('../lib/emergingAreas.ts');
 const { dataDictionary, variableCoverage } = require('../lib/dataDictionary.ts');
 const { buildReport, tableToCsv } = require('../lib/reports.ts');
 const { reportToWorkbook, uniqueSheetName } = require('../lib/excelExport.ts');
+const cleanDataset = require('../lib/cleanDatasetExport.ts');
+const postgraduate = require('../lib/postgraduate.ts');
+const { buildFormationReportProfiles } = require('../lib/reportMultivariate.ts');
+const { fieldLabel } = require('../lib/surveyFields.ts');
 const { academicReportToPdf } = require('../lib/academicPdf.ts');
 const { dashboardAnalysisColumns } = require('../lib/dashboardSurveyDto.ts');
 const near = (a, b, tolerance = 1e-9) => assert.ok(Math.abs(a - b) < tolerance, `${a} ≠ ${b}`);
@@ -84,6 +89,114 @@ test('Excel: colisiones reales de Metodologia y nombres largos, inválidos, dupl
 });
 const graduatesSource=process.env.I32_GRADUATES_XLSX;
 const employersSource=process.env.I312_EMPLOYERS_XLSX;
+const stage2GraduateSource=process.env.I310_GRADUATES_XLSX;
+const stage2EmployerSource=process.env.I312_EMPLOYERS_XLSX;
+const officialRows=(path,type)=>pipeline.inspectRows(read(path),type).rows;
+
+test('I4.5: códigos ordinales, etiquetas, estados y valores derivados cotejados con los dos Excel oficiales', {skip:!stage2GraduateSource||!stage2EmployerSource||!fs.existsSync(stage2GraduateSource)||!fs.existsSync(stage2EmployerSource)}, () => {
+  const groups=[
+    {rows:officialRows(stage2GraduateSource,'encuesta_titulados'),scales:pipeline.graduateScales},
+    {rows:officialRows(stage2EmployerSource,'encuesta_empleadores'),scales:Object.fromEntries(pipeline.employerScales.map(field=>[field,'empleador']))},
+  ];
+  let totalCodes=0,noSabe=0,totalmenteEnDesacuerdo=0;
+  const nativeCodesByScale={acuerdo:new Set(),empleador:new Set(),satisfaccion:new Set(),importancia:new Set()};
+  for(const {rows,scales} of groups) for(const field of Object.keys(scales)) for(const row of rows) {
+    const original=row.respuestas_originales[field],state=row.calidad_datos[field]?.estado;
+    if(original===undefined||String(original).trim()==='') { assert.ok(['sin_respuesta','no_aplica','ruta_desconocida'].includes(state),`${field}: blank state was ${state}`); continue; }
+    if(normalizarTexto(original)==='no sabe') { assert.equal(row.codigos_ordinales[field],null); assert.equal(row[field],null); assert.equal(state,'no_sabe'); noSabe++; continue; }
+    const code=codigoOrdinal(original,scales[field]);
+    if(code===null) { assert.equal(state,'invalida',`${field}: ${original}`); continue; }
+    const levels=scales[field]==='empleador'||scales[field]==='satisfaccion'?3:4;
+    assert.equal(row.codigos_ordinales[field],code); assert.equal(row[field],Number((1+(code-1)*4/(levels-1)).toFixed(4)));
+    nativeCodesByScale[scales[field]].add(code);
+    assert.equal(state,'respondida'); totalCodes++;
+    if(['totalmente en desacuerdo','totalmente desacuerdo'].includes(normalizarTexto(original))) { assert.equal(code,1);totalmenteEnDesacuerdo++; }
+  }
+  assert.ok(totalCodes>0&&noSabe>0&&totalmenteEnDesacuerdo>0);
+  assert.deepEqual([...nativeCodesByScale.acuerdo].sort(),[1,2,3,4]);
+  assert.deepEqual([...nativeCodesByScale.empleador].sort(),[1,2,3]);
+  for(const scale of ['acuerdo','empleador','satisfaccion','importancia']) for(let code=1;code<=(scale==='empleador'||scale==='satisfaccion'?3:4);code++) assert.equal(codigoOrdinal(code,scale),codigoOrdinal(String(code),scale));
+  assert.equal(codigoOrdinal('No sabe','empleador'),null);
+});
+
+test('I4.7: perfil Área-financiamiento-experiencia usa exactamente 103 elegibles, sin afectar otros perfiles', {skip:!stage2GraduateSource||!fs.existsSync(stage2GraduateSource)}, () => {
+  const g=officialRows(stage2GraduateSource,'encuesta_titulados');
+  const profile=buildFormationReportProfiles(g).find(item=>item.id==='area-financiamiento-experiencia');
+  const eligible=g.filter(row=>normalizarTexto(row.interes_futuro_posgrado)==='si'
+    &&Boolean(postgraduate.normalizarAreaPosgrado(row.area_interes_posgrado))
+    &&Boolean(postgraduate.normalizarFinanciamiento(row.financiamiento_posgrado_cursado))
+    &&typeof row.anios_vida_profesional_normalizados==='number'&&Number.isFinite(row.anios_vida_profesional_normalizados));
+  assert.ok(profile);assert.equal(profile.total,103);assert.equal(profile.excluded,81);assert.equal(eligible.length,103);
+  const crosses=buildCrossAnalyses(g,[]);
+  assert.equal(crosses.find(item=>item.id==='B').chi.total,151);
+  assert.equal(crosses.find(item=>item.id==='C').chi.total,180);
+  assert.equal(postgraduate.resumirFinanciamiento(g).fuentesValidas,119);
+  assert.equal(postgraduate.resumirFormacion(g).redEgresados.si,103);
+  const quality=variableCoverage([
+    {x:null,calidad_datos:{x:{estado:'no_aplica'}}},{x:null,calidad_datos:{x:{estado:'sin_respuesta'}}},
+    {x:null,calidad_datos:{x:{estado:'no_sabe'}}},{x:null,calidad_datos:{x:{estado:'invalida'}}},
+    {x:'retained',calidad_datos:{x:{estado:'ruta_desconocida'}}},
+  ],'x');
+  assert.deepEqual([quality.noAplica,quality.sinRespuesta,quality.noSabe,quality.noInterpretable,quality.rutaNoConfirmada,quality.validas],[1,1,1,1,1,0]);
+});
+
+test('I4.10/I4.11: históricos C3 y libros/CSV limpios oficiales sobreviven generación y reapertura', {skip:!stage2GraduateSource||!stage2EmployerSource||!fs.existsSync(stage2GraduateSource)||!fs.existsSync(stage2EmployerSource)}, () => {
+  const g=officialRows(stage2GraduateSource,'encuesta_titulados'),e=officialRows(stage2EmployerSource,'encuesta_empleadores');
+  const hu1=require('../lib/employability.ts').resumirEmpleabilidad(g,3,2026),funding=postgraduate.resumirFinanciamiento(g);
+  const officialReport=buildReport(g,e,{scope:'todos',corte:5},'2026-12-23T12:00:00.000Z');
+  assert.equal(g.length,184);assert.equal(e.length,80);
+  assert.equal(hu1.experiencia.total,180);near(hu1.experiencia.media,9.03,.01);assert.equal(hu1.desempleo.total,182);near(hu1.desempleo.media,2.74,.01);
+  assert.ok(g.some(row=>row.anios_vida_profesional_original==='Dos años'&&row.anios_vida_profesional_normalizados===2));
+  assert.ok(g.some(row=>row.tiempo_desempleado_original==='0'&&row.tiempo_desempleado_meses===0));
+  assert.equal(hu1.cantidadEmpleos.validas,134);assert.equal(hu1.antiguedadLaboral.validas,139);assert.equal(hu1.emprendimientos.cantidad,17);
+  assert.equal(funding.fuentesValidas,119);assert.equal(funding.distribucion.find(row=>row.nombre==='Recursos propios').cantidad,111);
+  assert.equal(funding.distribucion.find(row=>row.nombre==='Recursos propios').porcentaje,93.28);
+  near(funding.distribucion.filter(row=>row.nombre.startsWith('Beca')).reduce((n,row)=>n+row.porcentaje,0),6.72,1e-8);
+  assert.equal(postgraduate.resumirFormacion(g).redEgresados.si,103);
+  assert.ok(officialReport.tablas.find(table=>table.nombre==='HU4_Mejoras').filas.some(row=>row[2]===134&&row[4]===184));
+  assert.equal(require('../lib/employerRoles.ts').summarizeEmployerRoles(e).seleccionesValidas,205);
+  const rubros=new Set(e.map(row=>row.rubro_sector).filter(Boolean));assert.equal(rubros.size,15);
+  assert.equal(pipeline.normalizeEmployerSector([...rubros].find(value=>/an[aá]lisis de datos/i.test(value))),'ANÁLISIS DE DATOS');
+  assert.equal(pipeline.normalizeEmployerSector([...rubros].find(value=>/servicios de tecnologías|desarrollo de software/i.test(value))),'TECNOLOGÍA');
+  assert.equal(pipeline.normalizeEmployerSector('OTROS'),'OTROS');
+
+  const outDir='tmp/i4-verificacion';fs.mkdirSync(outDir,{recursive:true});
+  const xlsxPath=`${outDir}/dataset-oficial-limpio.xlsx`;
+  X.writeFile(cleanDataset.createCleanDatasetWorkbook(g,e),xlsxPath);
+  const reopened=X.readFile(xlsxPath);
+  assert.deepEqual(reopened.SheetNames,['Titulados_Limpios','Empleadores_Limpios','Metadatos_Limpieza','Guia_de_datos']);
+  const gx=X.utils.sheet_to_json(reopened.Sheets.Titulados_Limpios,{defval:''}),ex=X.utils.sheet_to_json(reopened.Sheets.Empleadores_Limpios,{defval:''});
+  assert.equal(gx.length,184);assert.equal(ex.length,80);
+  for(const [source,exported,scales] of [[g,gx,pipeline.graduateScales],[e,ex,Object.fromEntries(pipeline.employerScales.map(field=>[field,'empleador']))]]) for(let i=0;i<source.length;i++) for(const field of Object.keys(scales)) {
+    const code=source[i].codigos_ordinales[field];if(code===null||code===undefined)continue;
+    assert.equal(exported[i][`${field}_codigo_original`],code);assert.equal(exported[i][`${field}_etiqueta_original`],source[i].respuestas_originales[field]);
+    assert.equal(exported[i][`${field}_escala_origen`],scales[field]);assert.equal(exported[i][`${field}_valor_transformado`],source[i][field]);
+    assert.equal(exported[i][`${field}_estado`],source[i].calidad_datos[field]?.estado);
+  }
+  const originalRubros=[...rubros].sort();
+  assert.deepEqual([...new Set(ex.map(row=>row.rubro_sector).filter(Boolean))].sort(),originalRubros);
+  assert.ok(ex.every(row=>row.rubro_sector_categoria===pipeline.normalizeEmployerSector(row.rubro_sector)));
+  for(const rows of [gx,ex]) for(const row of rows) for(const key of Object.keys(row)) assert.doesNotMatch(key,/correo|telefono|linkedin|nombre_empresa|empresa_trabajo_actual/i);
+  const gCsvPath=`${outDir}/titulados-limpios.csv`,eCsvPath=`${outDir}/empleadores-limpios.csv`;
+  fs.writeFileSync(gCsvPath,cleanDataset.cleanRowsToCsv(g));fs.writeFileSync(eCsvPath,cleanDataset.cleanRowsToCsv(e));
+  const parseCsv=file=>require('papaparse').parse(fs.readFileSync(file,'utf8'),{header:true,skipEmptyLines:true}).data;
+  const gc=parseCsv(gCsvPath),ec=parseCsv(eCsvPath);assert.equal(gc.length,184);assert.equal(ec.length,80);
+  assert.ok(Object.keys(gc[0]).some(key=>key.includes('código original')),'CSV parse must preserve named headers');
+  assert.deepEqual([...new Set(ec.map(row=>row['Rubro original de la organización']).filter(Boolean))].sort(),originalRubros);
+  assert.ok(Object.keys(gc[0]).some(key=>key.includes('código original')&&/posgrado/i.test(key)));
+  for(const [source,exported,scales] of [[g,gc,pipeline.graduateScales],[e,ec,Object.fromEntries(pipeline.employerScales.map(field=>[field,'empleador']))]]) for(let i=0;i<source.length;i++) for(const field of Object.keys(scales)) {
+    const code=source[i].codigos_ordinales[field];if(code===null||code===undefined)continue;
+    const label=fieldLabel(field);
+    assert.equal(Number(exported[i][`${label} (código original)`]),code,`${field} row ${i}: CSV header '${label} (código original)' absent`);
+    assert.equal(exported[i][`${label} (etiqueta original)`],source[i].respuestas_originales[field]);
+    assert.equal(exported[i][`${label} (escala de origen)`],scales[field]);
+    assert.equal(Number(exported[i][`${label} (valor derivado explícito)`]),source[i][field]);
+    assert.equal(exported[i][`${label} (estado de respuesta)`],source[i].calidad_datos[field]?.estado);
+  }
+  for(const rows of [gc,ec]) for(const key of Object.keys(rows[0])) assert.doesNotMatch(key,/correo|telefono|linkedin|nombre_empresa|empresa_trabajo_actual/i);
+  assert.ok(!JSON.stringify(gx).match(/@|linkedin\.com/i));
+});
+
 test('fuentes reales: controles, cruces A–D, agregados privados y PDF/Excel del mismo reporte', {skip:!graduatesSource||!employersSource||!fs.existsSync(graduatesSource)||!fs.existsSync(employersSource)}, async () => {
   const g=pipeline.inspectRows(read(graduatesSource),'encuesta_titulados').rows;
   const inspection=pipeline.inspectRows(read(employersSource),'encuesta_empleadores');
@@ -112,7 +225,8 @@ test('fuentes reales: controles, cruces A–D, agregados privados y PDF/Excel de
   const d=find('D'); assert.deepEqual(d.matriz[d.filas.indexOf('Privado')], d.columnas[0]==='Sí'?[54,9]:[9,54]);
   const r={...buildReport(g,e,{scope:'todos',corte:5},'2026-10-29T12:00:00Z'),huella:'validacion-local-80'};
   const contrasts=r.tablas.find(t=>t.nombre==='Cruces_Contrastes');
-  assert.equal(contrasts.filas.length,6);
+  assert.equal(contrasts.filas.length,7);
+  assert.ok(contrasts.filas.some(item=>item[0]==='A_original' && item[12]==='Fisher–Freeman–Halton exacto'));
   for (const [id,base,stat,pearson,fisher] of [
     ['A',119,3.4399511290136298,null,0.11207426412599385],
     ['B',151,14.926638522893636,0.0018804267754828352,null],

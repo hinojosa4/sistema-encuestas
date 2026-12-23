@@ -58,3 +58,14 @@ next-env.d.ts
 /datos/*.xlsx
 /datos/*.xls
 /datos/*.csv
+
+# Local audit inputs/outputs and development environments (never commit source datasets)
+*.zip
+*.xlsx
+*.xls
+*.csv
+*.pdf
+/.venv/
+/venv/
+/env/
+/.local/

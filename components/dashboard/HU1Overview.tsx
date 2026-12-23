@@ -127,18 +127,18 @@ export function HU1Overview({ summary: s, limite, onLimite, relations = [], prof
             <div className="grid gap-5 lg:grid-cols-3">
                 <Distribution
                     title="Distribución por edad"
-                    description={`Base: ${edadTotal} titulados con edad declarada (Tabla 4 del informe).`}
+                    description={`Base: ${edadTotal} titulados con edad declarada.`}
                     data={s.edad}
                 />
                 <Distribution
                     title="Distribución por género"
-                    description={`Base: ${generoTotal} titulados (Tabla 5 del informe).`}
+                    description={`Base: ${generoTotal} titulados.`}
                     data={s.genero}
                     tone="teal"
                 />
                 <Distribution
                     title="Remuneración mensual promedio"
-                    description={`Base: ${remTotal} titulados que trabajan en organizaciones (Tabla 22 del informe).`}
+                    description={`Base: ${remTotal} titulados que trabajan en organizaciones.`}
                     data={s.remuneracion}
                 />
             </div>
