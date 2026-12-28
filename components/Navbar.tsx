@@ -3,12 +3,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowLeft, BarChart3, UploadCloud, GraduationCap, Menu, X, Settings, ShieldCheck, ClipboardList } from 'lucide-react';
+import { ArrowLeft, BarChart3, UploadCloud, GraduationCap, Menu, X, Settings, ShieldCheck, ClipboardList, FlaskConical } from 'lucide-react';
 import { SessionControls } from './auth/SessionControls';
 import { useNavigationAccess } from './auth/NavigationAccess';
 import { adminNavigation, DEFAULT_ADMIN_PATH, isWorkspacePath } from '@/lib/adminNavigation';
 
-const icons = { '/upload': UploadCloud, '/dashboard': BarChart3, '/encuestas': ClipboardList, '/administracion': Settings };
+const icons = { '/upload': UploadCloud, '/dashboard': BarChart3, '/simulacion': FlaskConical, '/encuestas': ClipboardList, '/administracion': Settings };
 
 export default function Navbar() {
     const pathname = usePathname();
@@ -23,7 +23,7 @@ export default function Navbar() {
         const Icon = icons[href];
         const selected = pathname === href || pathname.startsWith(`${href}/`);
         return <Link key={href} href={href} onClick={closeMenu} aria-current={selected ? 'page' : undefined}
-            className={`flex min-h-11 items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-white ${selected ? 'bg-white text-umss-azul shadow-sm' : 'text-blue-100 hover:bg-white/10 hover:text-white'}`}>
+            className={`flex min-h-11 items-center gap-2 whitespace-nowrap rounded-xl px-3 py-2.5 text-sm font-semibold transition-colors focus-visible:outline-white ${selected ? 'bg-white text-umss-azul shadow-sm' : 'text-blue-100 hover:bg-white/10 hover:text-white'}`}>
             <Icon aria-hidden="true" className="h-4 w-4 shrink-0" /><span>{label}</span>
         </Link>;
     });
@@ -36,7 +36,7 @@ export default function Navbar() {
                 </Link>
                 {showAdmin && <nav aria-label="Navegación del sistema" className="hidden items-center gap-1 lg:flex">{links()}</nav>}
                 <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-                    {showAdmin && <span className="hidden items-center gap-1.5 border-l border-white/20 pl-4 text-xs font-medium text-blue-100 xl:inline-flex"><ShieldCheck size={15} aria-hidden="true" />Administrador</span>}
+                    {showAdmin && <span className="hidden items-center gap-1.5 border-l border-white/20 pl-4 text-xs font-medium text-blue-100 2xl:inline-flex"><ShieldCheck size={15} aria-hidden="true" />Administrador</span>}
                     {pathname === '/login' && <Link href="/" className="inline-flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm text-blue-100 hover:bg-white/10 hover:text-white focus-visible:outline-white"><ArrowLeft size={16} aria-hidden="true" /><span className="hidden sm:inline">Volver a la portada</span><span className="sm:hidden">Portada</span></Link>}
                     {!isPublicForm && <SessionControls onExit={closeMenu} />}
                     {showAdmin && <button type="button" onClick={() => setMenuPath(value => value === pathname ? null : pathname)} aria-label={isMenuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={isMenuOpen} aria-controls="mobile-navigation" className="flex h-11 w-11 items-center justify-center rounded-lg text-blue-100 hover:bg-white/10 focus-visible:outline-white lg:hidden">{isMenuOpen ? <X size={22} /> : <Menu size={22} />}</button>}

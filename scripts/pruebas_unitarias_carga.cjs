@@ -560,7 +560,7 @@ test('HU5: informe academico conserva estructura, datos y limitaciones del produ
   assert.ok(model.resumen.includes('148'));
   assert.deepEqual(UMSS_COLORS,{azul:'#003770',rojo:'#E30613',blanco:'#FFFFFF'});
   const pending=model.sections.flatMap(s=>s.bloques).find(b=>b.tipo==='tabla'&&b.titulo.includes('Cumplimiento y pendientes')).filas;
-  assert.ok(pending.some(r=>r[0]==='Simulación de sistemas'&&r[1]==='Pendiente'));
+  assert.ok(pending.some(r=>r[0]==='Simulación de sistemas'&&r[1]==='Implementado'));
   const bytes=await academicReportToPdf(report,fs.readFileSync('public/brand/escudo-umss.jpg'));
   const doc=await require('pdf-lib').PDFDocument.load(bytes);
   assert.ok(doc.getPageCount()>=9);
