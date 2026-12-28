@@ -6,7 +6,8 @@ export type AcademicBlock =
     | { tipo: 'texto'; texto: string }
     | { tipo: 'subtitulo'; texto: string }
     | { tipo: 'tabla'; titulo: string; columnas: string[]; filas: ReportCell[][]; nota: string; anchos?: number[] }
-    | { tipo: 'barras'; titulo: string; categorias: { nombre: string; cantidad: number; porcentaje: number }[]; nota: string }
+    | { tipo: 'barras'; titulo: string; categorias: { nombre: string; cantidad: number; porcentaje: number; etiqueta?: string }[]; nota: string }
+    | { tipo: 'paneles'; titulo: string; paneles: { nombre: string; color: string; puntos: { periodo: number; media: number; p5: number; p95: number; referencia: number }[] }[]; nota: string }
     | { tipo: 'radar'; titulo: string; grupo: AnalysisReport['radares'][number]; nota: string };
 export type AcademicSection = { titulo: string; bloques: AcademicBlock[] };
 const text = (texto: string): AcademicBlock => ({ tipo: 'texto', texto });
@@ -197,8 +198,8 @@ export function buildAcademicReport(r: AnalysisReport) {
                 ['Documento académico','Generado para revisión','Completar autoría, periodo, revisión docente y respaldo del levantamiento.'],
                 ['Herramienta de recolección','Parcial','El sistema importa respuestas de formularios externos. No incorpora captura directa propia.'],
                 ['Análisis y reportes','Implementado','Validar resultados y archivos exportados con el comité. Persisten las limitaciones de datos descritas.'],
-                ['Experimentación de escenarios','Pendiente','Definir variables de decisión, modelo, supuestos, escenarios y criterios de evaluación.'],
-                ['Simulación de sistemas','Pendiente','Implementar y validar experimentos reproducibles; el corte de experiencia solo segmenta respuestas observadas.'],
+                ['Experimentación de escenarios','Implementado','Los escenarios se prueban y descargan en el apartado Simulación. Las probabilidades son supuestos del equipo.'],
+                ['Simulación de sistemas','Implementado','El apartado Simulación ejecuta los modelos de movilidad laboral y contratación. Estimar transiciones reales exige observaciones longitudinales.'],
             ],'La generación de un PDF no sustituye la experimentación ni acredita por sí sola el cumplimiento integral de la guía.',[0.25,0.2,0.55]),
             text('Para la fase de simulación puede estudiarse la matrícula de un programa bajo distintos cupos, aranceles y apoyos. Esa propuesta requiere estimar probabilidades de inscripción y abandono, costos y efectos de las ayudas; tales parámetros no están disponibles en las encuestas actuales. Los resultados hipotéticos deben identificarse como escenarios y separarse de las respuestas observadas.'),
         ]},
@@ -231,7 +232,7 @@ export function buildAcademicReport(r: AnalysisReport) {
             titulo: `Tabla ${++tableNumber}. ${block.titulo.replace(/^Tabla\s+(?:\d+[a-z]?|A1)\s+/i, '')}`,
         }),
     }));
-    const resumen = `Este informe analiza ${r.titulados} respuestas de titulados y ${r.empleadores} de empleadores. ${occupation?.base_valida ? `La ocupación actual declarada alcanza ${pct(occupation.valor)} en su base válida.` : 'No hay una base válida para informar ocupación.'} ${areas.length ? `La mayor preferencia temática de posgrado corresponde a ${areas[0].nombre}.` : 'No hay preferencias temáticas utilizables.'} Los resultados permiten un diagnóstico descriptivo; faltan datos para evaluar preferencias de nivel y financiamiento futuro y suficiencia por competencia. La simulación de escenarios sigue pendiente.`;
+    const resumen = `Este informe analiza ${r.titulados} respuestas de titulados y ${r.empleadores} de empleadores. ${occupation?.base_valida ? `La ocupación actual declarada alcanza ${pct(occupation.valor)} en su base válida.` : 'No hay una base válida para informar ocupación.'} ${areas.length ? `La mayor preferencia temática de posgrado corresponde a ${areas[0].nombre}.` : 'No hay preferencias temáticas utilizables.'} Los resultados permiten un diagnóstico descriptivo; faltan datos para evaluar preferencias de nivel y financiamiento futuro y suficiencia por competencia. La simulación de escenarios se presenta por separado en el apartado Simulación.`;
     return { titulo:'Análisis de mercado de titulados de Ingeniería en Sistemas', subtitulo:'Perfil profesional y formación continua frente a los requerimientos del sector productivo', resumen, sections: numberedSections };
 }
 const cellNumber = (v: unknown): number | null => value(v);

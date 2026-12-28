@@ -1,5 +1,5 @@
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
-import { buildResultsReport, UMSS_COLORS, type AcademicBlock } from './academicReport';
+import { buildResultsReport, UMSS_COLORS, type AcademicBlock, type AcademicSection } from './academicReport';
 import type { AnalysisReport } from './reports';
 
 const W = 595.28, H = 841.89, M = 56, CW = W - M * 2, BOTTOM = 72;
@@ -7,11 +7,29 @@ const hex = (value: string) => rgb(...[1,3,5].map(i=>parseInt(value.slice(i,i+2)
 const BLUE = hex(UMSS_COLORS.azul), RED = hex(UMSS_COLORS.rojo), INK = rgb(.08,.1,.14), GRAY = rgb(.31,.35,.4), LIGHT = rgb(.9,.933,.969), LINE = rgb(.82,.84,.87);
 const fmt = (v: number, digits = 2) => v.toLocaleString('es-BO',{minimumFractionDigits:digits,maximumFractionDigits:digits});
 
+export type ReportModel = { titulo: string; subtitulo: string; resumen: string; sections: AcademicSection[] };
+export type ReportPdfOptions = {
+    generadoUTC: string; huella: string; version: string;
+    /** Textos que distinguen a cada tipo de documento; el formato es común. */
+    portada: string; pie: string; encabezado: string; asunto: string; palabrasClave: string[]; nota: string; productor: (figuras: number) => string;
+};
+
 export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Array): Promise<Uint8Array> {
+    return reportModelToPdf(buildResultsReport(report), {
+        generadoUTC: report.generadoUTC, huella: report.huella, version: report.version,
+        portada: 'Informe académico', pie: 'Anexo de resultados para el informe del equipo', encabezado: 'Análisis de mercado',
+        asunto: 'Resultados estadísticos para el informe de análisis de mercado',
+        palabrasClave: ['UMSS','empleabilidad','posgrado','competencias','análisis de mercado'],
+        nota: 'Este documento contiene resultados procesados para consulta y para anexarlos al informe elaborado por el equipo.',
+        // Used only for metadata, not as an assertion that a simulation was performed.
+        productor: figuras => `Sistema de Encuestas - ${figuras} figuras descriptivas`,
+    }, logo);
+}
+
+export async function reportModelToPdf(model: ReportModel, options: ReportPdfOptions, logo?: Uint8Array): Promise<Uint8Array> {
     const document = await PDFDocument.create();
     const normal = await document.embedFont(StandardFonts.Helvetica);
     const bold = await document.embedFont(StandardFonts.HelveticaBold);
-    const model = buildResultsReport(report);
     const clean = (value: unknown, font = normal) => Array.from(String(value ?? '').normalize('NFC').replace(/χ²/g,'chi-cuadrada').replace(/χ/g,'chi').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,''))
         .map(c=>{try{font.encodeText(c);return c;}catch{return '-';}}).join('');
     const wrap = (text: unknown, width: number, size = 10.5, font = normal) => {
@@ -61,10 +79,10 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
     for(const line of wrap(model.titulo,CW,23,bold)){center(cover,line,cy,23,bold,BLUE);cy-=29;}
     cy-=10;
     for(const line of wrap(model.subtitulo,CW-10,12)){center(cover,line,cy,12);cy-=18;}
-    center(cover,'Informe académico',cy-36,12,bold);
+    center(cover,options.portada,cy-36,12,bold);
     center(cover,'Cochabamba Bolivia',140,11);
-    center(cover,`Fecha de generación: ${new Date(report.generadoUTC).toLocaleDateString('es-BO',{timeZone:'America/La_Paz',day:'numeric',month:'long',year:'numeric'})}`,121,11);
-    center(cover,'Anexo de resultados para el informe del equipo',92,10,bold,RED);
+    center(cover,`Fecha de generación: ${new Date(options.generadoUTC).toLocaleDateString('es-BO',{timeZone:'America/La_Paz',day:'numeric',month:'long',year:'numeric'})}`,121,11);
+    center(cover,options.pie,92,10,bold,RED);
 
     const contents: {title:string; page:number}[] = [];
     let figureCount=0;
@@ -76,6 +94,7 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
             else if(block.tipo==='subtitulo') heading(block.texto);
             else if(block.tipo==='tabla') drawTable(block);
             else if(block.tipo==='barras') drawBars(block);
+            else if(block.tipo==='paneles') drawPanels(block);
             else drawRadar(block);
         }
     }
@@ -124,7 +143,7 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
         for(const {row,lines} of rows){
             ensure(lines.length*14+36);
             lines.forEach(line=>{put(page,line,M,y,10);y-=14;});
-            put(page,`${fmt(row.porcentaje)}% (${row.cantidad})`,W-M-100,y+14,10,bold,BLUE);
+            put(page,row.etiqueta ?? `${fmt(row.porcentaje)}% (${row.cantidad})`,W-M-100,y+14,10,bold,BLUE);
             page.drawRectangle({x:M,y:y-8,width:CW,height:8,color:LIGHT});
             page.drawRectangle({x:M,y:y-8,width:Math.min(100,Math.max(0,row.porcentaje))/100*CW,height:8,color:BLUE});y-=28;
         }y-=2;note(block.nota);figureCount++;
@@ -148,6 +167,36 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
         drawTable({tipo:'tabla',titulo:'Valores de la figura',columnas:['Eje','Valoración','Media de 3','n válido'],filas:data.map((r,i)=>[i+1,r.nombre,fmt(Number(r.media),2),r.validas]),nota:block.nota,anchos:[.08,.62,.16,.14]});figureCount++;
     }
 
+    /** Paneles contiguos con escala propia: banda P5 a P95, media y referencia. */
+    function drawPanels(block: Extract<AcademicBlock,{tipo:'paneles'}>) {
+        const gap=16,width=(CW-gap*(block.paneles.length-1))/block.paneles.length,height=130;
+        ensure(height+105+wrap(block.nota,CW,9).length*13);heading(block.titulo);
+        const top=y-14;
+        block.paneles.forEach((panel,index)=>{
+            const left=M+index*(width+gap)+22,right=left+width-28,color=hex(panel.color);
+            const values=panel.puntos.flatMap(p=>[p.p5,p.p95,p.media,p.referencia]);
+            const min=Math.min(...values),max=Math.max(...values),margin=Math.max(1,(max-min)*.1);
+            const low=Math.max(0,Math.floor(min-margin)),high=Math.ceil(max+margin);
+            const px=(x:number)=>left+(right-left)*(panel.puntos.length>1?x/(panel.puntos.length-1):.5);
+            const py=(v:number)=>top-14-(height-14)*(1-(v-low)/(high-low));
+            put(page,panel.nombre,left-22,top+2,9.5,bold,BLUE);
+            for(const tick of [low,Math.round((low+high)/2),high]){
+                page.drawLine({start:{x:left,y:py(tick)},end:{x:right,y:py(tick)},thickness:.5,color:LINE});
+                const label=String(tick);put(page,label,left-5-normal.widthOfTextAtSize(label,7.5),py(tick)-2.5,7.5,normal,GRAY);
+            }
+            const outline=[...panel.puntos.map((p,i)=>[px(i),py(p.p95)]),...panel.puntos.map((p,i)=>[px(i),py(p.p5)]).reverse()];
+            page.drawSvgPath(`M ${outline.map(([x,v])=>`${x} ${-v}`).join(' L ')} Z`,{x:0,y:0,color,opacity:.15});
+            panel.puntos.forEach((p,i)=>{
+                put(page,String(p.periodo),px(i)-2,top-height-11,7.5,normal,GRAY);
+                const next=panel.puntos[i+1];if(!next)return;
+                page.drawLine({start:{x:px(i),y:py(p.referencia)},end:{x:px(i+1),y:py(next.referencia)},thickness:1,color:GRAY,dashArray:[4,3]});
+                page.drawLine({start:{x:px(i),y:py(p.media)},end:{x:px(i+1),y:py(next.media)},thickness:1.8,color});
+            });
+            panel.puntos.forEach((p,i)=>page.drawCircle({x:px(i),y:py(p.media),size:2.4,color}));
+        });
+        y=top-height-32;note(block.nota);figureCount++;
+    }
+
     // Populate the reserved contents page only after page numbers are known.
     page=toc;y=H-82;heading('Contenido de resultados',true);
     for(const entry of contents){
@@ -155,20 +204,19 @@ export async function academicReportToPdf(report: AnalysisReport, logo?: Uint8Ar
         lines.forEach((line,i)=>{put(toc,line,M,y,11);if(i===0)put(toc,String(entry.page),W-M-22,y,11,bold,BLUE);y-=16;});y-=9;
     }
     heading('Resumen de la generación');paragraph(model.resumen);
-    note('Este documento contiene resultados procesados para consulta y para anexarlos al informe elaborado por el equipo.');
+    note(options.nota);
 
     const pages=document.getPages();
     pages.forEach((p,index)=>{
-        if(index>0){put(p,'UMSS  Ingeniería en Sistemas',M,H-36,8,bold,BLUE);put(p,'Análisis de mercado',W-M-117,H-36,8,normal,GRAY);p.drawLine({start:{x:M,y:H-45},end:{x:W-M,y:H-45},thickness:1,color:RED});}
+        if(index>0){put(p,'UMSS  Ingeniería en Sistemas',M,H-36,8,bold,BLUE);put(p,options.encabezado,W-M-117,H-36,8,normal,GRAY);p.drawLine({start:{x:M,y:H-45},end:{x:W-M,y:H-45},thickness:1,color:RED});}
         p.drawLine({start:{x:M,y:50},end:{x:W-M,y:50},thickness:.6,color:LINE});
-        put(p,`Reporte ${report.huella.slice(0,12)}  |  ${report.version}`,M,36,8,normal,GRAY);
+        put(p,`Reporte ${options.huella.slice(0,12)}  |  ${options.version}`,M,36,8,normal,GRAY);
         put(p,`${index+1} / ${pages.length}`,W-M-45,36,8,normal,GRAY);
     });
-    document.setTitle(model.titulo);document.setSubject('Resultados estadísticos para el informe de análisis de mercado');
+    document.setTitle(model.titulo);document.setSubject(options.asunto);
     document.setAuthor('Sistema de Encuestas UMSS');
-    document.setCreator('Sistema de Encuestas UMSS');document.setKeywords(['UMSS','empleabilidad','posgrado','competencias','análisis de mercado']);
-    document.setCreationDate(new Date(report.generadoUTC));
-    // Used only for metadata, not as an assertion that a simulation was performed.
-    document.setProducer(`Sistema de Encuestas - ${figureCount} figuras descriptivas`);
+    document.setCreator('Sistema de Encuestas UMSS');document.setKeywords(options.palabrasClave);
+    document.setCreationDate(new Date(options.generadoUTC));
+    document.setProducer(options.productor(figureCount));
     return document.save();
 }
