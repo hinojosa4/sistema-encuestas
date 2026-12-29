@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { CheckCircle2, XCircle } from 'lucide-react';
 import { Indicator } from '@/components/dashboard/AnalyticsUI';
+import type { BaseActual } from '@/lib/simulacion/clasificacion';
 import { conSigno, decimal, detalleEjecucion, entero, type EjecucionDe } from '@/lib/simulacion/ejecuciones';
 import {
     BASE_INFORME, copiarMatriz, ESCENARIOS, ESTADOS, MATRIZ_REFERENCIA, mediaContratacion, NIVELES_DO, NIVELES_OD, nombreEscenario, SEMILLA_INFORME,
@@ -96,7 +97,7 @@ export function SensitivityView({ iniciales, periodos }: { iniciales: Vector; pe
     </div>;
 }
 
-export function AssumptionsView({ simular }: { simular: ReturnType<typeof useSimulador> }) {
+export function AssumptionsView({ simular, baseActual }: { simular: ReturnType<typeof useSimulador>; baseActual: BaseActual | null }) {
     const [filas, setFilas] = useState<ResultadoMovilidad[] | null>(null), [extremos, setExtremos] = useState<number[]>([]);
     const [busy, setBusy] = useState(false), [error, setError] = useState('');
     const comprobar = async () => {
@@ -112,8 +113,9 @@ export function AssumptionsView({ simular }: { simular: ReturnType<typeof useSim
     };
     const { alta, condicionada } = BASE_INFORME.empleadores;
     const contratacionCorrecta = extremos[0] === alta && extremos[1] === alta + condicionada;
+    const t = baseActual?.titulados.recuentos, x = baseActual?.empleadores.recuentos;
     return <div className="space-y-5">
-        <Card title="Comprobación con el informe" description={`Ejecuta los cinco escenarios con 179 titulados, 10.000 réplicas y semilla ${SEMILLA_INFORME}, y los contrasta con la tabla H1. Se admite una diferencia de ${decimal(TOLERANCIA_MEDIA)} personas entre la media simulada y la teórica.`}>
+        <Card title="Comprobación con el informe" description={`No usa la base de datos: ejecuta los cinco escenarios con 179 titulados, 10.000 réplicas y semilla ${SEMILLA_INFORME}, y los contrasta con la tabla H1. Se admite una diferencia de ${decimal(TOLERANCIA_MEDIA)} personas entre la media simulada y la teórica.`}>
             <RunButton busy={busy} disabled={false} onClick={comprobar}>Comprobar el modelo</RunButton>
             {error && <p role="alert" className="mt-3 text-sm text-red-800">{error}</p>}
             {filas && <div className="mt-5 space-y-3" aria-live="polite">
@@ -129,7 +131,8 @@ export function AssumptionsView({ simular }: { simular: ReturnType<typeof useSim
         <div className="grid items-start gap-5 lg:grid-cols-2">
             <Card title="Probabilidades de referencia" description="Valores supuestos por periodo. Cada fila suma 1."><MatrixTable matriz={MATRIZ_REFERENCIA} caption="Probabilidades de referencia" /></Card>
             <Card title="Origen de los valores"><ul className="space-y-3 text-sm leading-relaxed text-slate-700">
-                <li><strong>De la encuesta:</strong> 136, 27 y 16 titulados; 23, 45 y 12 empleadores.</li>
+                <li><strong>De la base de datos:</strong> {t && x ? `${t[0]}, ${t[1]} y ${t[2]} titulados; ${x.alta}, ${x.condicionada} y ${x.sinPrevision} empleadores.` : 'no se pudo leer.'}</li>
+                <li><strong>Del Informe 2026, para la comprobación:</strong> 136, 27 y 16 titulados; 23, 45 y 12 empleadores.</li>
                 <li><strong>Supuestos del equipo:</strong> las probabilidades de cambio, los escenarios y el valor de q.</li>
                 <li><strong>Decisiones de diseño:</strong> cinco periodos, 10.000 réplicas y la semilla.</li>
             </ul></Card>
@@ -139,7 +142,7 @@ export function AssumptionsView({ simular }: { simular: ReturnType<typeof useSim
             <li>Un periodo es un paso de cálculo. No equivale a un año.</li>
             <li>La encuesta se tomó en un solo momento, por lo que no permite estimar las transiciones reales. Los resultados comparan supuestos y no pronostican el mercado laboral.</li>
             <li>«Sin trabajo» conserva el sentido de la pregunta y no exige que la persona busque empleo.</li>
-            <li>La contratación se calcula como {alta} + {condicionada} × q. Con q = 40 % se esperan {entero(mediaContratacion(BASE_INFORME.empleadores, 40))} organizaciones, sin asignarles vacantes.</li>
+            <li>La contratación se calcula como alta intención + condicionadas × q.{x && ` Con los datos actuales y q = 40 % se esperan ${entero(mediaContratacion(x, 40))} organizaciones, sin asignarles vacantes.`}</li>
         </ul></Card>
     </div>;
 }

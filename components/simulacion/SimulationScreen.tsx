@@ -28,9 +28,12 @@ type Vista = typeof VISTAS[number]['id'];
 type Resultados = { [T in Ejecucion['tipo']]?: EjecucionDe<T> };
 const MAX_PRUEBAS = 30;
 
-const VARIABLES_INICIALES: Variables = {
-    baseTitulados: 'informe', baseEmpleadores: 'informe', iniciales: BASE_INFORME.titulados, empleadores: BASE_INFORME.empleadores, periodos: 5, replicas: 10_000, semilla: SEMILLA_INFORME,
-};
+/** Parte de la base de datos. Sin lectura no se sustituyen los recuentos: el usuario decide qué otra base usar. */
+const variablesIniciales = (base: BaseActual | null): Variables => ({
+    baseTitulados: 'actual', baseEmpleadores: 'actual',
+    iniciales: base?.titulados.recuentos ?? [0, 0, 0], empleadores: base?.empleadores.recuentos ?? { alta: 0, condicionada: 0, sinPrevision: 0 },
+    periodos: 5, replicas: 10_000, semilla: SEMILLA_INFORME,
+});
 const parametrosDe = (v: Variables, claves: ClaveEscenario[], matriz: Matriz): ParametrosMovilidad => ({
     iniciales: v.iniciales, periodos: v.periodos, replicas: v.replicas, semilla: v.semilla,
     matrizPropia: claves.includes('propio') ? matriz : MATRIZ_REFERENCIA,
@@ -40,7 +43,7 @@ const claveEjecucion = (base: OrigenBase, solicitud: SolicitudSimulacion) => JSO
 export function SimulationScreen({ baseActual }: { baseActual: BaseActual | null }) {
     const simular = useSimulador();
     const [vista, setVista] = useState<Vista>('movilidad');
-    const [variables, setVariables] = useState<Variables>(VARIABLES_INICIALES);
+    const [variables, setVariables] = useState<Variables>(() => variablesIniciales(baseActual));
     const [clave, setClave] = useState<ClaveEscenario>('referencia');
     const [par, setPar] = useState<[ClaveEscenario, ClaveEscenario]>(['incorporacion', 'referencia']);
     const [matriz, setMatriz] = useState<Matriz>(() => copiarMatriz(MATRIZ_REFERENCIA));
@@ -63,13 +66,15 @@ export function SimulationScreen({ baseActual }: { baseActual: BaseActual | null
         } finally { setBusy(false); }
     }, [simular]);
 
-    // La primera vista muestra la referencia del informe sin pedir ninguna acción.
+    // La primera vista simula la referencia con los datos de la base, si hay respuestas clasificadas.
     const iniciada = useRef(false);
     useEffect(() => {
         if (iniciada.current) return;
         iniciada.current = true;
-        void Promise.resolve().then(() => probar('informe', { tipo: 'movilidad', clave: 'referencia', parametros: parametrosDe(VARIABLES_INICIALES, ['referencia'], MATRIZ_REFERENCIA) }));
-    }, [probar]);
+        const parametros = parametrosDe(variablesIniciales(baseActual), ['referencia'], MATRIZ_REFERENCIA);
+        if (erroresMovilidad(parametros, ['referencia']).length) return;
+        void Promise.resolve().then(() => probar('actual', { tipo: 'movilidad', clave: 'referencia', parametros }));
+    }, [probar, baseActual]);
 
     const cambiarBase = (base: OrigenBase) => setVariables(v => ({
         ...v,
@@ -99,13 +104,13 @@ export function SimulationScreen({ baseActual }: { baseActual: BaseActual | null
         setExporting(true); setError('');
         try {
             const generadoUTC = new Date().toISOString();
-            const huella = await sha256(JSON.stringify(pruebas));
+            const huella = await sha256(JSON.stringify({ pruebas, baseActual }));
             const nombre = `Simulacion_Laboral_UMSS_${generadoUTC.slice(0, 10)}_${huella.slice(0, 12)}`;
-            if (formato === 'csv') { triggerDownload(simulacionACsv(pruebas), 'text/csv;charset=utf-8', `${nombre}.csv`); return; }
+            if (formato === 'csv') { triggerDownload(simulacionACsv(pruebas, baseActual), 'text/csv;charset=utf-8', `${nombre}.csv`); return; }
             const { reportModelToPdf } = await import('@/lib/academicPdf');
             const escudo = await fetch('/brand/escudo-umss.jpg');
             if (!escudo.ok) throw new Error('No se pudo cargar el escudo institucional.');
-            const bytes = await reportModelToPdf(crearInformeSimulacion(pruebas), {
+            const bytes = await reportModelToPdf(crearInformeSimulacion(pruebas, baseActual), {
                 generadoUTC, huella, version: VERSION_SIMULACION,
                 portada: 'Informe de simulación', pie: 'Resultados hipotéticos para el informe del equipo', encabezado: 'Simulación laboral',
                 asunto: 'Escenarios simulados de movilidad laboral y contratación',
@@ -124,7 +129,7 @@ export function SimulationScreen({ baseActual }: { baseActual: BaseActual | null
         <header className="flex flex-col gap-4 border-b border-slate-200 pb-5 sm:flex-row sm:items-center sm:justify-between">
             <div>
                 <h1 className="flex items-center gap-2 text-xl font-extrabold text-umss-azul sm:text-2xl"><FlaskConical aria-hidden="true" className="h-6 w-6 shrink-0 text-umss-rojo sm:h-7 sm:w-7" />Simulación laboral</h1>
-                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Prueba escenarios de empleo y contratación a partir de los datos de las encuestas.</p>
+                <p className="mt-1 text-xs text-slate-600 sm:text-sm">Prueba escenarios de empleo y contratación a partir de las respuestas importadas en la base de datos.</p>
             </div>
             <div className="flex gap-2">
                 <button type="button" disabled={sinDescarga} onClick={() => void descargar('csv')} className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-lg border border-slate-400 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 transition-colors hover:bg-slate-50 disabled:opacity-50 sm:flex-initial sm:text-sm"><Download aria-hidden="true" className="h-4 w-4" />CSV</button>
@@ -157,7 +162,7 @@ export function SimulationScreen({ baseActual }: { baseActual: BaseActual | null
             {vista === 'contratacion' && resultados.contratacion && <HiringResults ejecucion={resultados.contratacion} />}
         </div>
         {vista === 'sensibilidad' && errores.length === 0 && <SensitivityView iniciales={variables.iniciales} periodos={variables.periodos} />}
-        {vista === 'supuestos' && <AssumptionsView simular={simular} />}
+        {vista === 'supuestos' && <AssumptionsView simular={simular} baseActual={baseActual} />}
 
         <section className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6" aria-labelledby="pruebas-title">
             <h2 id="pruebas-title" className="font-semibold text-slate-900">Escenarios probados ({pruebas.length})</h2>

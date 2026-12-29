@@ -1,6 +1,6 @@
 'use client';
 import type { BaseActual } from '@/lib/simulacion/clasificacion';
-import { entero, NOMBRE_BASE, type OrigenBase } from '@/lib/simulacion/ejecuciones';
+import { entero, fechaLectura, NOMBRE_BASE, type OrigenBase } from '@/lib/simulacion/ejecuciones';
 import { COLORES_ESTADO } from '@/lib/simulacion/exportacion';
 import { ESTADOS, MAX_PERIODOS, OPCIONES_REPLICAS, total, type Empleadores, type Vector } from '@/lib/simulacion/modelo';
 import { campo, Card, NumberField } from './ui';
@@ -20,8 +20,8 @@ export function VariablesPanel({ variables: v, onChange, onBase, baseActual, mod
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <label className="block text-xs font-semibold text-slate-700">Base de partida
                 <select value={base} onChange={e => onBase(e.target.value as OrigenBase)} className={`${campo} font-normal`}>
-                    <option value="informe">{NOMBRE_BASE.informe}</option>
                     <option value="actual" disabled={!baseActual}>{NOMBRE_BASE.actual}</option>
+                    <option value="informe">{NOMBRE_BASE.informe}</option>
                     <option value="propia">{NOMBRE_BASE.propia}</option>
                 </select>
             </label>
@@ -45,8 +45,8 @@ export function VariablesPanel({ variables: v, onChange, onBase, baseActual, mod
         <p className="mt-4 text-xs leading-relaxed text-slate-600">
             Total: <strong className="text-slate-800">{Number.isNaN(suma) ? '—' : entero(suma)} {empleadores ? 'organizaciones' : 'titulados'}</strong>.
             {base === 'informe' && !empleadores && ' Base depurada del informe, sin los cinco envíos repetidos.'}
-            {base === 'actual' && grupo && ` Recuentos de las respuestas importadas; ${entero(grupo.excluidas)} sin una categoría reconocida quedan fuera.`}
-            {!baseActual && ' No se pudieron leer los datos actuales de la aplicación; puedes usar la base del informe o valores propios.'}
+            {base === 'actual' && baseActual && grupo && ` Respuestas importadas, leídas el ${fechaLectura(baseActual.leidoUTC)}. Sin una categoría reconocida y fuera del cálculo: ${entero(grupo.excluidas)}.${empleadores ? '' : ` Envíos repetidos descontados: ${entero(baseActual.reenvios)}.`}`}
+            {!baseActual && ' No se pudo leer la base de datos. Recarga la página, o elige la base del informe o valores propios.'}
         </p>
     </Card>;
 }

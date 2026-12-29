@@ -3,6 +3,10 @@ import { normalizarSituacion, type Row } from '../importPipeline';
 import type { Empleadores, Vector } from './modelo';
 
 export type BaseActual = {
+    /** Momento en que se leyó la base de datos. */
+    leidoUTC: string;
+    /** Envíos anteriores de un mismo titulado, ya descontados de los recuentos. */
+    reenvios: number;
     titulados: { recuentos: Vector; excluidas: number };
     empleadores: { recuentos: Empleadores; excluidas: number };
 };

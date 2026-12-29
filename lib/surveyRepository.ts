@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { canonicalResponse, minimizeOriginalRow, sha256, sourceRecordKey, type Row, type SurveyType } from './importPipeline';
+import { canonicalResponse, esReenvioAnterior, minimizeOriginalRow, sha256, sourceRecordKey, type Row, type SurveyType } from './importPipeline';
 import { UserFacingError } from './userMessages';
 import type { ContextoImportacionLevantamiento } from './encuestas/tipos';
 
@@ -36,6 +36,19 @@ export async function readAllRows(client: SupabaseClient, table: SurveyType, col
         }
     }
 }
+/** Respuestas importadas que entran en los análisis, sin los envíos anteriores de una misma persona. */
+export async function readAnalysisRows(client: SupabaseClient, table: SurveyType, columns: string, optionalColumns: readonly string[] = []) {
+    const requested = columns.split(',').map(column => column.trim());
+    const rows = await readAllRows(client, table, [...new Set([...requested, 'calidad_datos'])].join(','), optionalColumns, true);
+    const vigentes = rows.filter(row => !esReenvioAnterior(row));
+    return { rows: vigentes, reenvios: rows.length - vigentes.length };
+}
+async function markStoredResubmissions(client: SupabaseClient, ids: unknown[]) {
+    const { data, error } = await client.rpc('marcar_reenvios_titulados', { p_ids: ids });
+    if (error && ['PGRST202', '42883'].includes(error.code)) throw new UserFacingError('El archivo contiene envíos repetidos que ya están guardados sin marcar. El responsable de Supabase debe ejecutar scripts/marcar_reenvios_titulados.sql y después repetir la carga. No se guardó ningún cambio.');
+    if (error) throw error;
+    if (data !== ids.length) throw new UserFacingError('No se pudo confirmar la marca de los envíos repetidos. Repite la carga del mismo archivo.');
+}
 async function scopedSourceKey(row: Row, table: SurveyType) {
     const instrument = String(row.instrumento_origen ?? '').trim();
     const raw = row.raw_data && typeof row.raw_data === 'object' && !Array.isArray(row.raw_data) ? row.raw_data as Row : {};
@@ -49,14 +62,14 @@ async function scopedSourceKey(row: Row, table: SurveyType) {
 }
 
 export async function savePreparedRows(client: SupabaseClient, table: SurveyType, payload: Row[], context?: ContextoImportacionLevantamiento) {
-    const columns = 'id,raw_data,respuesta_origen_id,instrumento_origen,archivo_sha256,hoja_origen,fila_origen' + (context ? ',levantamiento_id,source_kind' : '');
+    const columns = 'id,raw_data,respuesta_origen_id,instrumento_origen,archivo_sha256,hoja_origen,fila_origen,calidad_datos' + (context ? ',levantamiento_id,source_kind' : '');
     const stored = await readAllRows(client, table, columns);
     const known = new Map<string, Row>();
     for (const row of stored) {
         const key = await scopedSourceKey(row, table);
         if (key) known.set(key, row);
     }
-    const fresh: Row[] = [];
+    const fresh: Row[] = [], porMarcar: unknown[] = [];
     for (const row of payload) {
         // Keep source identifiers only as a one-way hash; strip direct contact
         // fields and the full source row before persistence.
@@ -86,14 +99,19 @@ export async function savePreparedRows(client: SupabaseClient, table: SurveyType
                 canonicalResponse(previous.raw_data as Row) !== canonicalResponse(enriched.raw_data as Row)) {
                 throw new UserFacingError('Hay un envío ya registrado con información diferente. Revisa el archivo con el docente. No se reemplazó ningún dato.');
             }
+            if (table === 'encuesta_titulados' && previous.id != null && esReenvioAnterior(enriched) && !esReenvioAnterior(previous)) porMarcar.push(previous.id);
             continue;
         }
         // Sin origen identificable cada fila se conserva, aunque su contenido sea igual.
         fresh.push({ ...enriched, respuesta_hash: await sha256(key ?? `sin-identificador:${crypto.randomUUID()}`) });
         if (key) known.set(key, enriched);
     }
-    if (!fresh.length) return { inserted: 0, skipped: payload.length };
+    if (!fresh.length) {
+        if (porMarcar.length) await markStoredResubmissions(client, porMarcar);
+        return { inserted: 0, skipped: payload.length };
+    }
     if (new TextEncoder().encode(JSON.stringify(fresh)).byteLength > 8 * 1024 * 1024) throw new UserFacingError('El archivo contiene demasiada información para guardarla de una vez. Divídelo en archivos más pequeños y vuelve a intentar.');
+    if (porMarcar.length) await markStoredResubmissions(client, porMarcar);
     let writeRows = fresh;
     for (;;) {
         const { error, count } = await client.from(table).upsert(writeRows, {
