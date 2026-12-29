@@ -3,7 +3,7 @@ import { nombreEscenario, total } from './modelo';
 
 export type OrigenBase = 'informe' | 'actual' | 'propia';
 export const NOMBRE_BASE: Record<OrigenBase, string> = {
-    informe: 'Informe 2026', actual: 'Datos actuales de la aplicación', propia: 'Valores propios',
+    informe: 'Informe 2026', actual: 'Base de datos', propia: 'Valores propios',
 };
 export type Ejecucion = { id: string; base: OrigenBase } & (
     | { tipo: 'movilidad'; resultado: ResultadoMovilidad }
@@ -17,6 +17,7 @@ export const decimal = (v: number, digitos = 2) => {
     return (Object.is(redondeado, -0) ? 0 : redondeado).toLocaleString('es-BO', { minimumFractionDigits: digitos, maximumFractionDigits: digitos });
 };
 export const entero = (v: number) => v.toLocaleString('es-BO', { maximumFractionDigits: 1 });
+export const fechaLectura = (utc: string) => `${new Date(utc).toLocaleString('es-BO', { timeZone: 'America/La_Paz', dateStyle: 'short', timeStyle: 'short', hour12: false })} (hora de Bolivia)`;
 export const conSigno = (v: number, digitos = 2) => `${Number(v.toFixed(digitos)) > 0 ? '+' : ''}${decimal(v, digitos)}`;
 
 export function tituloEjecucion(e: Ejecucion): string {

@@ -115,14 +115,43 @@ test('Simulación: el PDF y el CSV incluyen todas las pruebas con sus parámetro
     { id: '3', base: 'informe', tipo: 'comparacion', resultado: mc.compararEscenarios('propio', 'referencia', { ...p, matrizPropia: propia }) },
     { id: '4', base: 'informe', tipo: 'contratacion', resultado: mc.simularContratacion(m.BASE_INFORME.empleadores, 55, 1_000, 7) },
   ];
-  const modelo = crearInformeSimulacion(pruebas), contenido = JSON.stringify(modelo);
+  const modelo = crearInformeSimulacion(pruebas, null), contenido = JSON.stringify(modelo);
   assert.deepEqual(modelo.sections.map(s => s.titulo), ['Alcance y variables', 'Movilidad laboral: Recuperación', 'Movilidad laboral: Escenario propio', 'Comparación réplica por réplica', 'Intención de contratación', 'Sensibilidad de las probabilidades']);
   assert.ok(!/NaN|undefined|null/.test(contenido));
   assert.ok(contenido.includes('47,75') && contenido.includes('0,92') && contenido.includes('semilla 7'));
   const pdf = await reportModelToPdf(modelo, { generadoUTC: '2026-12-28T12:00:00.000Z', huella: 'a'.repeat(64), version: 'v1', portada: 'P', pie: 'P', encabezado: 'E', asunto: 'A', palabrasClave: [], nota: 'N', productor: n => String(n) });
   const documento = await require('pdf-lib').PDFDocument.load(pdf, { updateMetadata: false });
   assert.equal(documento.getTitle(), 'Resultados de la simulación laboral'); assert.equal(documento.getProducer(), '3');
-  const csv = simulacionACsv(pruebas);
+  const csv = simulacionACsv(pruebas, null);
   assert.ok(csv.startsWith('\ufeffPrueba;Recuperación\r\n')); assert.equal(csv.match(/^\ufeff?Prueba;|\nPrueba;/g).length, 4);
   assert.ok(csv.includes('55;47,75;') && csv.includes('Periodos 1 a 2;Organización;0,85;0,12;0,03'));
+});
+
+test('Simulación: los recuentos leídos de la base de datos llegan al PDF y al CSV', async () => {
+  const Module = require('node:module'), cargar = Module._load;
+  Module._load = function (id, ...resto) { return id === 'server-only' ? {} : cargar.call(this, id, ...resto); };
+  let cargarBaseActual;
+  try { ({ cargarBaseActual } = require('../lib/simulacion/baseActual.ts')); } finally { Module._load = cargar; }
+  const situaciones = [...Array(7).fill('Empleado en Organización'), ...Array(3).fill('Desempleado / En Búsqueda'), ...Array(2).fill('Emprendimiento Propio'), null];
+  const intenciones = [...Array(4).fill('Sí, existe una alta probabilidad de contratación'), ...Array(5).fill('Dependiendo del crecimiento o nuevos proyectos de la organización'), 'No se tiene prevista la contratación actualmente'];
+  const tablas = {
+    encuesta_titulados: situaciones.map((situacion_laboral_actual, id) => ({ id, situacion_laboral_actual })).concat({ id: 99, situacion_laboral_actual: 'Empleado en Organización', calidad_datos: { envio_repetido: { estado: 'reenvio_anterior' } } }),
+    encuesta_empleadores: intenciones.map((probabilidad_incorporacion_futura, id) => ({ id, probabilidad_incorporacion_futura })),
+  };
+  const filtros = [];
+  const cliente = { from: tabla => { const q = { select: () => q, order: () => q, or: f => { filtros.push(f); return q; }, range: async (a, b) => ({ data: tablas[tabla].slice(a, b + 1), error: null }) }; return q; } };
+  const leida = await cargarBaseActual(cliente);
+  assert.deepEqual(leida.titulados, { recuentos: [7, 3, 2], excluidas: 1 });
+  assert.equal(leida.reenvios, 1);
+  assert.deepEqual(leida.empleadores, { recuentos: { alta: 4, condicionada: 5, sinPrevision: 1 }, excluidas: 0 });
+  assert.deepEqual(filtros, Array(2).fill('source_kind.is.null,source_kind.eq.excel_importado'));
+
+  const prueba = { id: '1', base: 'actual', tipo: 'movilidad', resultado: mc.simularMovilidad('referencia', parametros({ iniciales: leida.titulados.recuentos, replicas: 100 })) };
+  const fija = { ...leida, leidoUTC: '2026-12-29T15:00:00.000Z' };
+  const contenido = JSON.stringify(crearInformeSimulacion([prueba], fija)), csv = simulacionACsv([prueba], fija);
+  assert.ok(contenido.includes('Datos de partida leídos de la base de datos') && contenido.includes('["Titulados","Organización","7","58,3 %"]') && contenido.includes('Base de datos · 12 titulados (7, 3, 2)'));
+  assert.ok(contenido.includes('11:00') && !/NaN|undefined/.test(contenido));
+  assert.ok(csv.startsWith('\ufeffDatos de partida;Base de datos\r\n') && csv.includes('Empleadores;Condicionada al crecimiento;5;50') && csv.includes('Titulados iniciales;7;3;2') && csv.includes('Envíos repetidos de titulados descontados;1'));
+  // Una prueba con otra base no debe presentar los recuentos de la base de datos como propios.
+  assert.ok(!simulacionACsv([{ ...prueba, base: 'informe' }], fija).includes('Datos de partida'));
 });

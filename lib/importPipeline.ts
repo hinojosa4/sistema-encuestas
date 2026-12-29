@@ -112,7 +112,7 @@ export const isPersonalHeader = (header: string) => {
     const normalized = normalizarTexto(header);
     // Match contact-field names, not any question that happens to mention an
     // institution's "Dirección" (e.g. the original postgraduate opinion item).
-    return /^(?:correo(?: electronico)?|email(?: address)?|e mail|telefono(?: celular| de contacto)?|celular|linkedin(?: url| perfil)?|perfil de linkedin|direccion(?: de contacto)?|domicilio)(?: |$)/.test(normalized) ||
+    return /^(?:correo(?: electronico)?|email(?: address)?|e mail|telefono(?: celular| de contacto)?|numero (?:telefonico|de telefono|de celular)|celular|linkedin(?: url| perfil)?|perfil de linkedin|direccion(?: de contacto)?|domicilio)(?: |$)/.test(normalized) ||
         /^(?:puntos|comentarios)\s*:/.test(header.trim().toLocaleLowerCase('es-BO')) ||
         /^(nombre de la empresa(?: u organizacion)?|nombre empresa|empresa trabajo actual)(?:\b|$)/.test(normalized) ||
         /^(id|nombre|nombres|apellido|apellidos|marca temporal|hora de inicio|hora de finalizacion|rownum)$/.test(normalized) ||
@@ -426,6 +426,42 @@ export function inspectRows(rows: Row[], type: SurveyType, unit: UnitPolicy = 'm
     return { rows: prepared, issues, errors, unknownHeaders: headerReview.unknownHeaders, emptyRows, duplicates,
         exactDuplicates, repeatedOrganizations: [...organizations.values()].filter(n => n > 1).length,
         expectedFields: headerReview.expected, recognizedFields: headerReview.recognized };
+}
+
+/** Clave de calidad_datos que marca un envío anterior de la misma persona. */
+export const CLAVE_REENVIO = 'envio_repetido';
+export const esReenvioAnterior = (row: Row) => Boolean(row.calidad_datos && typeof row.calidad_datos === 'object' && CLAVE_REENVIO in row.calidad_datos);
+export function marcarReenvios(rows: PreparedRow[], filas: readonly number[]): PreparedRow[] {
+    const anteriores = new Set(filas);
+    return rows.map(row => anteriores.has(Number(row.fila_origen)) ? { ...row, calidad_datos: { ...row.calidad_datos,
+        [CLAVE_REENVIO]: { estado: 'reenvio_anterior', detalle: 'La misma persona envió después otra respuesta (coinciden correo y teléfono). Se conserva sin usarla en los análisis.' } } } : row);
+}
+
+/**
+ * Filas de origen de los envíos sustituidos por otro más reciente de la misma persona.
+ * Solo se reconoce a una persona si coinciden a la vez un correo y un teléfono válidos.
+ * Debe ejecutarse sobre el archivo original, en el navegador: los contactos no se envían ni se guardan.
+ */
+export function detectarReenvios(rows: Row[], type: SurveyType): number[] {
+    const buscar = (row: Row, campo: string) => Object.entries(row).find(([header]) => !isAuxiliary(header) && mappedField(header, type) === campo)?.[1];
+    const numero = (row: Row, nombre: string) => {
+        const value = Object.entries(row).find(([header]) => normalizarTexto(header) === nombre)?.[1];
+        return empty(value) ? NaN : value instanceof Date ? value.getTime() : Number(value);
+    };
+    const personas = new Map<string, { fila: number; fin: number; id: number }[]>();
+    rows.forEach((row, index) => {
+        const correo = cleanString(buscar(row, 'email_contacto')).toLowerCase();
+        const telefono = cleanString(buscar(row, 'telefono_contacto')).replace(/\D/g, '').replace(/^(?:00)?591(?=\d{8}$)/, '');
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo) || !/^\d{7,15}$/.test(telefono)) return;
+        const clave = `${correo}|${telefono}`, envios = personas.get(clave) ?? [];
+        envios.push({ fila: typeof row.__rowNum__ === 'number' ? row.__rowNum__ + 1 : index + 2, fin: numero(row, 'hora de finalizacion'), id: numero(row, 'id') });
+        personas.set(clave, envios);
+    });
+    // Sin una hora comparable decide el identificador de Forms, que es creciente; por último, el orden del archivo.
+    return [...personas.values()].flatMap(envios => {
+        const criterio = (['fin', 'id'] as const).find(k => envios.every(e => Number.isFinite(e[k])));
+        return envios.sort((a, b) => (criterio ? a[criterio] - b[criterio] : 0) || a.fila - b.fila).slice(0, -1).map(e => e.fila);
+    }).sort((a, b) => a - b);
 }
 
 export async function sha256(text: string | ArrayBuffer) {

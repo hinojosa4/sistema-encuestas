@@ -1,14 +1,14 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { buildReport, type ReportParameters } from './reports';
 import { sha256 } from './importPipeline';
-import { readAllRows } from './surveyRepository';
+import { readAnalysisRows } from './surveyRepository';
 import { dashboardAnalysisColumns, dashboardSurveyDto } from './dashboardSurveyDto';
 
 export async function generateReport(client: SupabaseClient, params: ReportParameters) {
     // Se usa la sesión/RLS del solicitante. Nunca una clave de servicio.
-    const [t, e, themes] = await Promise.all([
-        readAllRows(client, 'encuesta_titulados', dashboardAnalysisColumns('encuesta_titulados'), [], true),
-        readAllRows(client, 'encuesta_empleadores', dashboardAnalysisColumns('encuesta_empleadores'), [], true),
+    const [{ rows: t }, { rows: e }, themes] = await Promise.all([
+        readAnalysisRows(client, 'encuesta_titulados', dashboardAnalysisColumns('encuesta_titulados')),
+        readAnalysisRows(client, 'encuesta_empleadores', dashboardAnalysisColumns('encuesta_empleadores')),
         client.from('categorias_temas_empleadores').select('id,nombre,campo'),
     ]);
     const custom = themes.error ? [] : (themes.data ?? []) as {id:string;nombre:string;campo:'areas_emergentes_importantes'|'herramientas_tecnologicas_demandadas'}[];

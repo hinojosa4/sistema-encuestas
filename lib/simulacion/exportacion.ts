@@ -1,14 +1,15 @@
 import type { AcademicBlock, AcademicSection } from '../academicReport';
 import type { ReportModel } from '../academicPdf';
 import type { ReportCell } from '../reports';
-import { conSigno, decimal, detalleEjecucion, entero, NOMBRE_BASE, tituloEjecucion, type Ejecucion, type EjecucionDe } from './ejecuciones';
+import type { BaseActual } from './clasificacion';
+import { conSigno, decimal, detalleEjecucion, entero, fechaLectura, NOMBRE_BASE, tituloEjecucion, type Ejecucion, type EjecucionDe } from './ejecuciones';
 import {
     ESTADOS, matrizDelPeriodo, MATRIZ_REFERENCIA, NIVELES_DO, NIVELES_OD, nombreEscenario, reglaEscenario, sensibilidadConjunta, sensibilidadLocal, total,
     type Matriz, type Vector,
 } from './modelo';
 import { GENERADOR } from './monteCarlo';
 
-export const VERSION_SIMULACION = 'simulacion-g16-v1';
+export const VERSION_SIMULACION = 'simulacion-g16-v2';
 export const COLORES_ESTADO = ['#2563a8', '#d97706', '#0d9488'] as const;
 
 const texto = (t: string): AcademicBlock => ({ tipo: 'texto', texto: t });
@@ -26,9 +27,28 @@ export function tramosDeMatriz(clave: Parameters<typeof matrizDelPeriodo>[0], pe
 }
 export const nombreTramo = (t: { desde: number; hasta: number }) => t.desde === t.hasta ? `Periodo ${t.desde}` : `Periodos ${t.desde} a ${t.hasta}`;
 
+/** Recuentos leídos de la base de datos; solo se informan si alguna prueba los usa. */
+function datosDeLaBase(ejecuciones: Ejecucion[], base: BaseActual | null) {
+    if (!base || !ejecuciones.some(e => e.base === 'actual')) return null;
+    const { titulados: t, empleadores: { recuentos: x, excluidas } } = base;
+    const grupo = (poblacion: string, categorias: [string, number][], fuera: number) => {
+        const clasificadas = total(categorias.map(([, cantidad]) => cantidad));
+        return { poblacion, clasificadas, excluidas: fuera, categorias: categorias.map(([nombre, cantidad]) => ({ nombre, cantidad, porcentaje: clasificadas ? cantidad / clasificadas * 100 : 0 })) };
+    };
+    return {
+        leido: fechaLectura(base.leidoUTC),
+        reenvios: base.reenvios,
+        grupos: [
+            grupo('Titulados', ESTADOS.map((s, i) => [s.nombre, t.recuentos[i]]), t.excluidas),
+            grupo('Empleadores', [['Alta intención', x.alta], ['Condicionada al crecimiento', x.condicionada], ['Sin previsión', x.sinPrevision]], excluidas),
+        ],
+    };
+}
+
 const nombreSeccion = (titulo: string, i: number, n: number) => n > 1 ? `${titulo} (prueba ${i + 1})` : titulo;
 
-export function crearInformeSimulacion(ejecuciones: Ejecucion[]): ReportModel {
+export function crearInformeSimulacion(ejecuciones: Ejecucion[], base: BaseActual | null): ReportModel {
+    const datos = datosDeLaBase(ejecuciones, base);
     let tabla = 0, figura = 0;
     const crearTabla = (titulo: string, columnas: string[], filas: ReportCell[][], nota: string, anchos?: number[]): AcademicBlock =>
         ({ tipo: 'tabla', titulo: `Tabla ${++tabla}. ${titulo}`, columnas, filas, nota, anchos });
@@ -44,6 +64,13 @@ export function crearInformeSimulacion(ejecuciones: Ejecucion[]): ReportModel {
         titulo: 'Alcance y variables', bloques: [
             texto('Este documento reúne los escenarios probados en el módulo de simulación. El modelo de transición laboral reparte en cada periodo a las personas de tres estados según una matriz de probabilidades. El modelo de contratación supone que cada organización con respuesta condicionada pasa a tener alta intención con probabilidad q.'),
             texto('Las probabilidades son supuestos de diseño y no mediciones del mercado laboral. Un periodo es un paso de cálculo y no equivale a un año. Los recuentos de empleadores indican organizaciones, no vacantes.'),
+            ...(datos ? [
+                crearTabla('Datos de partida leídos de la base de datos', ['Población', 'Categoría', 'Respuestas', 'Porcentaje'],
+                    datos.grupos.flatMap(g => [
+                        ...g.categorias.map((c): ReportCell[] => [g.poblacion, c.nombre, entero(c.cantidad), `${decimal(c.porcentaje, 1)} %`]),
+                        [g.poblacion, 'Sin categoría reconocida', entero(g.excluidas), 'Fuera del cálculo'],
+                    ]), `Respuestas importadas. Lectura: ${datos.leido}. Envíos repetidos de titulados descontados: ${entero(datos.reenvios)}; se conserva el más reciente de cada persona. Los porcentajes se calculan sobre las respuestas clasificadas de cada población.`, [.2, .4, .18, .22]),
+            ] : []),
             crearTabla('Escenarios probados', ['Prueba', 'Condiciones'], ejecuciones.map(e => [titulos.get(e.id)!, detalleEjecucion(e)]),
                 `Generador aleatorio: ${GENERADOR}. La misma semilla repite los resultados en la aplicación, pero no los sorteos de NumPy usados en el informe.`, [.34, .66]),
             ...(movilidad.length || comparaciones.length ? [
@@ -143,9 +170,14 @@ export function crearInformeSimulacion(ejecuciones: Ejecucion[]): ReportModel {
 }
 
 /** CSV con separador de punto y coma y coma decimal, para abrirlo en Excel en español. */
-export function simulacionACsv(ejecuciones: Ejecucion[]): string {
+export function simulacionACsv(ejecuciones: Ejecucion[], base: BaseActual | null): string {
     const filas: (string | number)[][] = [];
     const n = (v: number, digitos = 4) => String(Number(v.toFixed(digitos))).replace('.', ',');
+    const datos = datosDeLaBase(ejecuciones, base);
+    if (datos) {
+        filas.push(['Datos de partida', NOMBRE_BASE.actual], ['Lectura', datos.leido], ['Envíos repetidos de titulados descontados', datos.reenvios], ['Población', 'Categoría', 'Respuestas', 'Porcentaje']);
+        for (const g of datos.grupos) filas.push(...g.categorias.map(c => [g.poblacion, c.nombre, c.cantidad, n(c.porcentaje)]), [g.poblacion, 'Sin categoría reconocida', g.excluidas, '']);
+    }
     for (const e of ejecuciones) {
         if (filas.length) filas.push([]);
         filas.push(['Prueba', tituloEjecucion(e)], ['Base', NOMBRE_BASE[e.base]], ['Generador', GENERADOR]);

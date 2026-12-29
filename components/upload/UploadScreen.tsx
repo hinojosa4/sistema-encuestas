@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import Papa from 'papaparse';
-import { inspectRows, isPersonalHeader, minimizeOriginalRow, MAX_ROWS, sha256, safeSpreadsheetValue, type Row, type SurveyType } from '@/lib/importPipeline';
+import { detectarReenvios, inspectRows, isPersonalHeader, minimizeOriginalRow, MAX_ROWS, sha256, safeSpreadsheetValue, type Row, type SurveyType } from '@/lib/importPipeline';
 import { readCsv, readSheet } from '@/lib/readSurveyFile';
 import { validarArchivo } from '@/lib/fileValidation';
 import { TableSelector } from '@/components/upload/TableSelector';
@@ -24,6 +24,7 @@ export default function UploadScreen() {
     const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
     const generation = useRef(0);
     const result = useMemo(() => inspectRows(rows, target), [rows, target]);
+    const reenvios = useMemo(() => detectarReenvios(rows, target), [rows, target]);
     const hasWarnings = result.issues.length > 0 || result.unknownHeaders.length > 0;
     const hasObservations = hasWarnings || result.errors.length > 0;
     const canSave = result.rows.length > 0 && result.errors.length === 0;
@@ -61,7 +62,7 @@ export default function UploadScreen() {
         setLoading(true); setMessage(null);
         try {
             const response = await fetch('/api/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-                body: JSON.stringify({ target, rows: result.rows, sourceHeaders: Object.keys(rows[0] ?? {}), fileHash: source.hash, fileName: source.name, sheetName }) });
+                body: JSON.stringify({ target, rows: result.rows, reenvios, sourceHeaders: Object.keys(rows[0] ?? {}), fileHash: source.hash, fileName: source.name, sheetName }) });
             const resultBody = await response.json() as { inserted?: number | null; skipped?: number | null; warnings?: number; error?: string };
             if (!response.ok) throw new UserFacingError(resultBody.error ?? 'No se pudo validar la carga en el servidor.');
             const count = resultBody.inserted;
@@ -116,6 +117,7 @@ export default function UploadScreen() {
             </div>
             <p className="text-xs text-slate-500">Tipo: {target === 'encuesta_titulados' ? 'Titulados' : 'Empleadores'} · Hoja: {sheetName} · Variables identificadas: {result.recognizedFields} de {result.expectedFields}{result.emptyRows > 0 && ` · ${result.emptyRows} filas vacías`}{result.duplicates > 0 && ` · ${result.duplicates} identificadores repetidos`}</p>
             <p className="text-sm text-slate-600">{result.exactDuplicates} coincidencias exactas de contenido · {result.repeatedOrganizations} nombres de organización repetidos. Las organizaciones repetidas no se eliminan; cada envío puede ser válido.</p>
+            {rows.length > 0 && target === 'encuesta_titulados' && <p className="text-sm text-slate-600">{reenvios.length === 0 ? 'No se encontraron envíos repetidos con el mismo correo y teléfono.' : <><strong>Envíos repetidos: {reenvios.length}</strong> (mismo correo y teléfono). Se usa el más reciente de cada persona; los anteriores se guardan marcados y no entran en los análisis. Respuestas para análisis: <strong>{result.rows.length - reenvios.length}</strong>.</>} Sin un correo y un teléfono válidos no se puede comprobar.</p>}
             {rows.length > 0 && <p className="text-sm text-slate-600">Preguntas reconocidas: {result.recognizedFields} de {result.expectedFields}. Las columnas auxiliares de puntuación y comentarios no se cuentan como preguntas.</p>}
             {result.errors.map(e => <p role="alert" key={e} className="text-red-700 text-sm">{e}</p>)}
             {hasObservations && <details className="rounded-lg border border-slate-200 p-3 text-sm text-slate-600"><summary className="cursor-pointer font-medium text-slate-700">Ver observaciones</summary><p className="mt-3 text-xs">Las advertencias no descartan automáticamente respuestas opcionales ni posibles duplicados.</p>
